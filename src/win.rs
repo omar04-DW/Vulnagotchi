@@ -1,7 +1,7 @@
 //! The questions asked to Windows. They only read. The one thing ever written is the wish of the
 //! person to see the panda come with Windows.
 
-use std::{ffi::c_void, io, mem::{size_of, transmute}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, ptr::{null, null_mut}};
+use std::{ffi::c_void, io, mem::{size_of, transmute}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, ptr::{null, null_mut}, sync::OnceLock};
 
 pub type Raw = *mut c_void;
 type Guid = [u8; 16];
@@ -25,6 +25,8 @@ extern "system" {
     fn WaitForSingleObject(handle: Raw, wait: u32) -> u32;
     fn GetLogicalDrives() -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
+    fn LoadLibraryExW(name: *const u16, reserved: Raw, flags: u32) -> Raw;
+    fn GetProcAddress(module: Raw, name: *const i8) -> *const c_void;
 }
 #[link(name = "advapi32")]
 extern "system" {
@@ -36,11 +38,6 @@ extern "system" {
     fn RegEnumKeyExW(key: Raw, index: u32, name: *mut u16, size: *mut u32, reserved: Raw, class: *mut u16, class_size: *mut u32, written: *mut i64) -> i32;
     fn RegEnumValueW(key: Raw, index: u32, name: *mut u16, size: *mut u32, reserved: Raw, kind: *mut u32, data: *mut u8, data_size: *mut u32) -> i32;
     fn RegNotifyChangeKeyValue(key: Raw, tree: i32, filter: u32, event: Raw, later: i32) -> i32;
-}
-#[link(name = "wscapi")]
-extern "system" {
-    fn WscGetSecurityProviderHealth(providers: u32, health: *mut u32) -> i32;
-    fn WscRegisterForChanges(reserved: Raw, registration: *mut Raw, callback: extern "system" fn(Raw) -> u32, context: Raw) -> i32;
 }
 #[link(name = "iphlpapi")]
 extern "system" { fn GetExtendedTcpTable(table: *mut u8, size: *mut u32, sorted: i32, family: u32, class: u32, reserved: u32) -> u32; }
@@ -268,11 +265,27 @@ pub fn disks() -> Vec<char> {
     (0..26u8).filter(|bit| mask >> bit & 1 == 1).map(|bit| (b'A' + bit) as char).filter(|drive| unsafe { GetDriveTypeW(wide(format!("{drive}:\\")).as_ptr()) } == 3).collect()
 }
 
+type AskHealth = extern "system" fn(u32, *mut u32) -> i32;
+type AskNews = extern "system" fn(Raw, *mut Raw, extern "system" fn(Raw) -> u32, Raw) -> i32;
+
+/// The security centre. Some editions, like Windows Server, come without it: the panda then lives
+/// without its opinion instead of refusing to start.
+fn centre() -> Option<(AskHealth, AskNews)> {
+    static CENTRE: OnceLock<Option<(AskHealth, AskNews)>> = OnceLock::new();
+    // SAFETY: 0x800 looks only in the folder of Windows. The two functions have these types, and the library stays loaded.
+    *CENTRE.get_or_init(|| unsafe {
+        let library = LoadLibraryExW(wide("wscapi.dll").as_ptr(), null_mut(), 0x800);
+        if library.is_null() { return None; }
+        let (health, news) = (GetProcAddress(library, c"WscGetSecurityProviderHealth".as_ptr()), GetProcAddress(library, c"WscRegisterForChanges".as_ptr()));
+        (!health.is_null() && !news.is_null()).then(|| (transmute::<*const c_void, AskHealth>(health), transmute::<*const c_void, AskNews>(news)))
+    })
+}
+
 /// What the security centre of Windows says: 1 firewall, 2 updates, 4 antivirus, 64 the service itself.
 pub fn healthy(provider: u32) -> Option<bool> {
+    // 0 good, 1 not watched, 2 poor, 3 snoozed.
     let mut health = 9;
-    // SAFETY: writes one number. 0 good, 1 not watched, 2 poor, 3 snoozed.
-    (unsafe { WscGetSecurityProviderHealth(provider, &mut health) } == 0).then_some(health == 0)
+    (centre()?.0(provider, &mut health) == 0).then_some(health == 0)
 }
 
 // ---------------------------------------------------------------- programs and network
@@ -434,8 +447,8 @@ impl Watcher {
         let event = || Handle::new(unsafe { CreateEventW(null(), 0, 0, null()) });
         let mut out = Self { keys: vec![], events: vec![event()?] };
         let mut registration = null_mut();
-        // SAFETY: the watcher is never dropped while the program runs, nor is its first event.
-        unsafe { WscRegisterForChanges(null_mut(), &mut registration, told, out.events[0].0) };
+        // The watcher is never dropped while the program runs, nor is its first event.
+        if let Some((_, news)) = centre() { news(null_mut(), &mut registration, told, out.events[0].0); }
         for (root, key) in keys.iter().take(60) {
             if let Found::Yes(key) = Key::open(*root, key, 0x10) {
                 out.keys.push(key);
