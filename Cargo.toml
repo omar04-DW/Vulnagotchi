@@ -1,0 +1,19 @@
+[package]
+name = "vulnagotchi"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "A baby red panda that lives on the desktop of Windows and feels how well the computer is protected"
+license = "MIT"
+repository = "https://github.com/omar04-DW/Vulnagotchi"
+publish = false
+
+# No dependency on purpose: a security tool should be short enough to be read.
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
