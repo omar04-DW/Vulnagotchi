@@ -60,23 +60,25 @@ const POINT: f32 = 9.;
 const FINE: i32 = 4;
 
 /// Draws or measures a text. Drawing gives how much each point is covered.
-struct Pen { dc: Raw }
+struct Pen { dc: Raw, unit: f32 }
 impl Pen {
-    fn new() -> Self {
+    fn new(unit: f32) -> Self {
         // SAFETY: a memory of its own.
         unsafe {
             let dc = CreateCompatibleDC(null_mut());
             SetTextColor(dc, 0xFF_FFFF);
             SetBkMode(dc, 1);
-            Self { dc }
+            Self { dc, unit }
         }
     }
     fn write(&self, text: &str, size: f32, bold: bool, area: &mut [i32; 4], format: u32) {
-        let face: Vec<u16> = "Segoe UI".encode_utf16().chain([0]).collect();
+        // The figures of Candara go up and down like letters: pretty in a sentence, not on a clock.
+        let (face, size) = if size > 24. * self.unit { ("Trebuchet MS", size) } else { ("Candara", size * 1.12) };
+        let face: Vec<u16> = face.encode_utf16().chain([0]).collect();
         let letters: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: the font leaves the memory before it is deleted. 4 asks for soft grey edges.
         unsafe {
-            let font = CreateFontW(-(size * FINE as f32).round() as i32, 0, 0, 0, if bold { 600 } else { 400 }, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
+            let font = CreateFontW(-(size * FINE as f32).round() as i32, 0, 0, 0, if bold { 700 } else { 400 }, 0, 0, 0, 1, 0, 0, 4, 0, face.as_ptr());
             let old = SelectObject(self.dc, font);
             let mut large = area.map(|side| side.saturating_mul(FINE));
             DrawTextW(self.dc, letters.as_ptr(), letters.len() as i32, &mut large, format | 0x800);
@@ -178,7 +180,7 @@ impl Bubble {
         let step = |size: f32| (size * u).round() as i32;
         let (left, width) = (edge + pad, inner - pad * 2);
         let top = edge + if under { step(POINT) } else { 0 };
-        let pen = Pen::new();
+        let pen = Pen::new(u);
         let mut labels: Vec<Label> = vec![];
         self.zones.clear();
         let mut y = top + pad - step(2.);

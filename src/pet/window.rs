@@ -33,10 +33,12 @@ pub struct Options {
     /// Height of the panda, in points of a normal screen.
     pub size: f32,
     pub trial: Trial,
+    /// Opens the big window at one of its pages.
+    pub window: Option<Box<dyn Fn(&str)>>,
 }
 
 impl Default for Options {
-    fn default() -> Self { Self { size: 165., trial: Trial::default() } }
+    fn default() -> Self { Self { size: 165., trial: Trial::default(), window: None } }
 }
 
 /// A small random generator: the panda needs whims, not secrets.
@@ -264,16 +266,20 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 if index == 0 { win::open(news.page); }
                 following = Some(None);
             },
-            Some(Talk::Tasks) => if let Some(index) = button { following = Some((index == 0).then(|| Talk::Ask(Draft::default()))); },
+            Some(Talk::Tasks) => if let Some(index) = button {
+                if let (1, Some(window)) = (index, &options.window) { window("cerveau"); }
+                following = Some((index == 0).then(|| Talk::Ask(Draft::default())));
+            },
             Some(Talk::Menu) => match button {
                 Some(0) => following = Some(Some(Talk::Ask(Draft::default()))),
                 Some(1) => following = Some(Some(Talk::Tasks)),
-                Some(2) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
-                Some(3) => {
+                Some(2) => { if let Some(window) = &options.window { window(""); } following = Some(None); }
+                Some(3) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
+                Some(4) => {
                     let wanted = !win::comes_with_windows();
                     following = match win::come_with_windows(wanted) { Ok(()) if wanted => say("D’accord", "Je viendrai chaque fois que tu allumes le PC"), Ok(()) => say("D’accord", "Je ne viendrai que si tu m’appelles"), Err(_) => say("Windows a refusé", "Rien n’a changé") };
                 }
-                Some(4) => break,
+                Some(5) => break,
                 Some(_) => following = Some(None),
                 None => {}
             },
@@ -414,8 +420,8 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
             Talk::Say(title, detail, _) => Words { title: title.clone(), detail: detail.clone(), ..Default::default() },
             Talk::Remind(task) => Words { title: task.text.clone(), detail: task.due.map(|due| if now - due < 2 { "C’est l’heure".into() } else { format!("Prévu {}", brain::say(due, now)) }).unwrap_or_default(), buttons: vec!["C’est fait", "Dans 10 min", "Demain"], ..Default::default() },
             Talk::Warn(news) => Words { title: news.title.into(), detail: news.seen.clone(), buttons: vec!["Réparer", "Plus tard"], ..Default::default() },
-            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
-            Talk::Tasks => Words { title: "Dans ma tête".into(), detail: list(&brain.lock().unwrap(), now), buttons: vec!["Retenir une tâche", "Fermer"], ..Default::default() },
+            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Ma forêt", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
+            Talk::Tasks => Words { title: "Dans ma tête".into(), detail: list(&brain.lock().unwrap(), now), buttons: vec!["Retenir une tâche", "Voir mon cerveau", "Fermer"], ..Default::default() },
             Talk::Ask(draft) => {
                 let detail = if !draft.problem.is_empty() { draft.problem.clone() } else { match draft.due() { None => "Choisis une heure pour que je te le rappelle".into(), Some(due) if due <= now => "Cette heure est déjà passée".into(), Some(due) => format!("Rappel {}", brain::say(due, now)) } };
                 let [day, ..] = draft.when.unwrap_or([0; 3]);
