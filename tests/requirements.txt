@@ -1,0 +1,3 @@
+# Only for the tests of the window, the pictures and the guide. The program itself uses no library.
+playwright==1.66.1
+pillow==13.0.0
