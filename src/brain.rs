@@ -280,6 +280,7 @@ impl Brain {
         store::save(&self.path, &map! { "tasks": self.tasks.iter().map(Task::json).collect::<Vec<_>>() }.to_string())
     }
 
+    #[cfg(test)]
     pub fn add(&mut self, sentence: &str, now: Moment) -> Result<Task, String> {
         self.add_at(understand(&clean(sentence), now), now)
     }

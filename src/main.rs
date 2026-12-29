@@ -1,5 +1,7 @@
 //! Vulnagotchi: a baby red panda that feels how well the computer is protected.
 
+mod advice;
+mod attacks;
 mod brain;
 mod checks;
 mod health;
@@ -17,8 +19,8 @@ use std::{path::PathBuf, sync::{Arc, Mutex}, time::Duration};
 fn trial(photos: PathBuf) -> pet::Trial {
     use pet::{Act::*, Mood::*, Part, Zone};
     pet::Trial {
-        awake: true, limit: Some(Duration::from_secs(27)), photos: Some(photos),
-        play: vec![(0.6, Climb), (10.6, Be(Eating)), (12.2, Be(Stretching)), (13.4, Be(Joy)), (14.4, Down), (20., Menu), (21., Touch(Zone::Button(0))), (21.6, Type("sortir le chien".into())), (22.6, Touch(Zone::Part(Part::HourUp))), (22.7, Touch(Zone::Part(Part::Hour))), (22.8, Type("1847".into())), (24.1, Touch(Zone::Button(0))), (25.5, Menu), (25.6, Touch(Zone::Button(1)))],
+        awake: true, limit: Some(Duration::from_secs(28)), photos: Some(photos),
+        play: vec![(0.6, Climb), (10.6, Be(Eating)), (12.2, Be(Stretching)), (13.4, Be(Joy)), (14.4, Down), (20., Menu), (21., Touch(Zone::Button(0))), (21.6, Type("sortir le chien".into())), (22.6, Touch(Zone::Part(Part::HourUp))), (22.7, Touch(Zone::Part(Part::Hour))), (22.8, Type("1847".into())), (24.1, Touch(Zone::Button(0))), (25.5, Menu), (25.6, Touch(Zone::Button(1))), (26.4, Menu), (26.5, Touch(Zone::Button(3)))],
     }
 }
 
