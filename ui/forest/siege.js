@@ -144,6 +144,8 @@ export class Siege {
     this.show = clamp(this.show + (plan ? dt * 1.6 : -dt * 2.6));
     this.time += dt;
     if (this.time > CYCLE) this.time = -0.2;
+    // A picture that does not move shows the end of the attack: stopped by a wall, or on the panda.
+    if (this.still) this.time = FLIGHT + 0.4;
     this.glow = this.glow.map((value, index) => mix(value, plan?.focus === index ? 1 : 0, 1 - Math.exp(-9 * dt)));
     const { walls = [] } = this.plan ?? {};
     this.radii = walls.map((_, index) => radius(index, walls.length));

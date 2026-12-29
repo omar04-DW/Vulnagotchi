@@ -13,7 +13,11 @@ export class World {
     this.canvas = canvas;
     this.renderer = new Renderer(canvas);
     this.forest = new Forest(canvas, this.renderer);
+    /** Without a graphics card, or for who wants less motion: one picture for each change, then nothing. */
     this.still = this.forest.still;
+    this.forest.siege.still = this.still;
+    this.left = 0;
+    this.wake();
     this.brain = null;
     /** 0 in the forest, 1 in the head. */
     this.where = 0;
@@ -42,10 +46,14 @@ export class World {
     return this.opening;
   }
 
+  /** Something has changed. The last pictures only finish what follows its goal slowly. */
+  wake() { this.left = 3; }
+
   async go(place) {
     if (place === "brain") await this.open();
     this.goal = place === "brain" ? 1 : 0;
     if (this.still) this.where = this.goal;
+    this.wake();
   }
 
   get inside() { return this.where > 0.5; }
@@ -58,9 +66,11 @@ export class World {
     const pace = !document.hasFocus() ? 64 : busy ? 15 : 31;
     if (gap < pace) return;
     this.last = now;
-    if (this.still && this.settled && !this.dirty) return;
+    if (this.still) {
+      if (this.left > 0) { this.left -= 1; this.step(2); }
+      return;
+    }
     this.step(Math.min(0.1, gap / 1000));
-    if (this.still) { this.settled = (this.settled ?? 0) + 1 > 3; this.dirty = false; }
     // A slow computer gets a smaller picture, not a slower one.
     this.slow = document.hasFocus() && gap > pace + 14 && gap < 400 ? this.slow + 1 : Math.max(0, this.slow - 0.5);
     if (this.slow > 30 && this.scale > 0.45) { this.scale *= 0.85; this.slow = 0; }
@@ -79,10 +89,10 @@ export class World {
     this.wide = ease(this.wide ?? this.shift, this.shift, 4, dt);
     if (where <= 0.5 || !this.brain) {
       Object.assign(this.forest, { scale: size });
-      this.forest.time += dt;
+      if (!this.still) this.forest.time += dt;
       this.forest.frame(dt, { shift: this.wide, light, shadeLeft: this.shade * (1 - where), dive: where * 2 });
     } else {
-      this.brain.time += dt;
+      if (!this.still) this.brain.time += dt;
       this.renderer.resize(width, height);
       this.brain.frame(dt, { width, height, shift: this.wide, light, shadeLeft: this.shade, dive: (1 - where) * 2, memories: this.memories });
     }

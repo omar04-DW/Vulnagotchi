@@ -54,9 +54,9 @@ function render() {
   morph(top, [h("a", { class: "brand", href: "#/" }, mark(), "Vulnagotchi"), h("nav", { "aria-label": "Pages" }, link("", "Forêt", name === "" || name === "anneau"), link("attaques", "Attaques", name.startsWith("attaque")), link("et-si", "Et si ?", name === "et-si"), link("cerveau", "Cerveau", name === "cerveau", late > 0 && h("span", { class: "count", "aria-label": `${late} en attente` }, late)))]);
   const context = {
     state, act, id, chosen, memory, refresh: render, choose,
-    hover: (index) => { if (world) { world.forest.hot = index; world.dirty = true; } },
+    hover: (index) => { if (world) { world.forest.hot = index; world.wake(); } },
     play: (attack) => { if (memory.attack !== attack) { memory.attack = attack; render(); } },
-    focus: (wall) => { if (world?.forest.attack) { world.forest.attack.focus = wall; world.dirty = true; } },
+    focus: (wall) => { if (world?.forest.attack) { world.forest.attack.focus = wall; world.wake(); } },
   };
   const words = speech(name, context);
   // Close to a ring its head is out of the picture: the bubble then belongs to the page.
@@ -84,8 +84,7 @@ function stage(name, id) {
   const { health, tasks, now } = state;
   const narrow = stacked.matches;
   const { forest: wood } = world;
-  Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" || name === "et-si" ? 0.76 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
-  world.settled = 0;
+  Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" || name === "et-si" ? 0.76 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0 });
   world.renderer.words = WORDS / innerWidth;
   wood.lift = narrow ? -1.1 : 0;
   // The camera steps back until the whole panda fits beside the words.
