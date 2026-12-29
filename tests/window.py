@@ -308,7 +308,7 @@ def main():
                     print(f"ok   {test.__name__}")
                 except Exception as error:
                     failed += 1
-                    print(f"FAIL {test.__name__}\n     {str(error)[:900]}")
+                    print(f"FAIL {test.__name__}\n     {str(error)[:900]}\n     {errors}")
                 finally:
                     page.close()
                     panda.process.kill()

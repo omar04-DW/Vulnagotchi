@@ -134,9 +134,11 @@ def main() -> None:
         browser = playwright.chromium.launch(channel="chromium", args=["--enable-unsafe-swiftshader"])
         for test in [test for test in TESTS if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]]:
             errors = []
+            pages = []
 
             def open_demo():
                 page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="fr-FR")
+                pages.append(page)
                 page.set_default_timeout(15_000)
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
@@ -150,7 +152,9 @@ def main() -> None:
                 print(f"ok    {test.__name__}")
             except Exception as error:
                 failed += 1
-                print(f"FAIL  {test.__name__}: {error}")
+                print(f"FAIL  {test.__name__}: {error}\n      {errors}")
+            for page in pages:
+                page.close()
         browser.close()
         panda.kill()
         panda.wait()

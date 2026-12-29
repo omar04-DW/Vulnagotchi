@@ -122,7 +122,7 @@ def main() -> None:
                 print(f"ok    {test.__name__}")
             except Exception as error:  # noqa: BLE001
                 failed += 1
-                print(f"FAIL  {test.__name__}: {type(error).__name__} {error}")
+                print(f"FAIL  {test.__name__}: {type(error).__name__} {error}\n      {errors}")
             for context in contexts:
                 context.close()
         browser.close()
