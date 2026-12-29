@@ -2,7 +2,7 @@
 //! through the points that are fully transparent.
 
 use super::gl::Raw;
-use std::{cell::RefCell, io, mem::{size_of, zeroed}, ptr::{null, null_mut}};
+use std::{cell::{Cell, RefCell}, io, mem::{size_of, zeroed}, ptr::{null, null_mut}};
 
 #[repr(C)]
 struct Class { style: u32, procedure: extern "system" fn(Raw, u32, usize, isize) -> isize, extra: [i32; 2], instance: Raw, icon: Raw, cursor: Raw, background: Raw, menu: *const u16, name: *const u16 }
@@ -40,6 +40,15 @@ extern "system" {
     fn ReleaseCapture() -> i32;
     fn LoadCursorW(instance: Raw, name: usize) -> Raw;
     fn GetKeyState(key: i32) -> i16;
+    fn GetForegroundWindow() -> Raw;
+    fn SetFocus(window: Raw) -> Raw;
+    fn BringWindowToTop(window: Raw) -> i32;
+    fn IsHungAppWindow(window: Raw) -> i32;
+    fn GetWindowThreadProcessId(window: Raw, pid: *mut u32) -> u32;
+    fn AttachThreadInput(mine: u32, other: u32, attach: i32) -> i32;
+    fn OpenClipboard(window: Raw) -> i32;
+    fn GetClipboardData(format: u32) -> Raw;
+    fn CloseClipboard() -> i32;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -50,15 +59,25 @@ extern "system" {
     fn DeleteObject(object: Raw) -> i32;
 }
 #[link(name = "kernel32")]
-extern "system" { fn GetModuleHandleW(name: *const u16) -> Raw; }
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> Raw;
+    fn GetCurrentThreadId() -> u32;
+    fn GlobalLock(memory: Raw) -> Raw;
+    fn GlobalUnlock(memory: Raw) -> i32;
+    fn GlobalSize(memory: Raw) -> usize;
+}
 
 fn wide(text: &str) -> Vec<u16> { text.encode_utf16().chain([0]).collect() }
 
 /// What the person does with one of the windows. Places are counted from its top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Press([i32; 2]), Release, Double, Right, Move([i32; 2]), Letter(u16), Left }
+pub enum Event { Press([i32; 2]), Release, Double([i32; 2]), Right, Move([i32; 2]), Letter(u16), Key(u32), Wheel(i32) }
 
-thread_local! { static EVENTS: RefCell<Vec<(usize, Event)>> = const { RefCell::new(vec![]) }; }
+thread_local! {
+    static EVENTS: RefCell<Vec<(usize, Event)>> = const { RefCell::new(vec![]) };
+    /// The window where the person is writing.
+    static WRITING: Cell<usize> = const { Cell::new(0) };
+}
 
 extern "system" fn receive(window: Raw, message: u32, wparam: usize, lparam: isize) -> isize {
     let place = [lparam as i16 as i32, (lparam >> 16) as i16 as i32];
@@ -66,13 +85,15 @@ extern "system" fn receive(window: Raw, message: u32, wparam: usize, lparam: isi
         // SAFETY: the window is ours, and this is its thread.
         0x201 => { unsafe { SetCapture(window) }; Event::Press(place) }
         0x202 => { unsafe { ReleaseCapture() }; Event::Release }
-        0x203 => Event::Double,
+        0x203 => Event::Double(place),
         0x205 => Event::Right,
         0x200 => Event::Move(place),
         0x102 => Event::Letter(wparam as u16),
-        0x08 => Event::Left,
-        // A click on the panda must not take the keyboard from the program in use.
-        0x21 => return 3,
+        // Up, down, and delete.
+        0x100 if matches!(wparam, 0x26 | 0x28) => Event::Key(wparam as u32),
+        0x20A => Event::Wheel((wparam >> 16) as i16 as i32 / 120),
+        // A click on the panda must not take the keyboard from the program in use, unless it asks for words.
+        0x21 => return if WRITING.get() == window as usize { 1 } else { 3 },
         // SAFETY: messages that are not for us go to Windows.
         _ => return unsafe { DefWindowProcW(window, message, wparam, lparam) },
     };
@@ -104,6 +125,32 @@ pub fn button_down() -> bool {
     // SAFETY: no pointer.
     unsafe { GetKeyState(1) < 0 }
 }
+pub fn shift_down() -> bool {
+    // SAFETY: no pointer.
+    unsafe { GetKeyState(0x10) < 0 }
+}
+
+/// The text that was copied, when the person pastes it.
+pub fn pasted() -> String {
+    let mut out = String::new();
+    // SAFETY: the memory is locked while it is read, and its size is asked to Windows.
+    unsafe {
+        if OpenClipboard(null_mut()) == 0 { return out; }
+        let memory = GetClipboardData(13);
+        let text = if memory.is_null() { null_mut() } else { GlobalLock(memory) };
+        if !text.is_null() {
+            let letters = std::slice::from_raw_parts(text as *const u16, (GlobalSize(memory) / 2).min(400));
+            out = String::from_utf16_lossy(letters.split(|letter| *letter == 0).next().unwrap_or(&[]));
+            GlobalUnlock(memory);
+        }
+        CloseClipboard();
+    }
+    out
+}
+
+/// The window that has the keyboard.
+// SAFETY: no pointer.
+pub fn front() -> Raw { unsafe { GetForegroundWindow() } }
 
 /// The part of the screen that the taskbar leaves free: left, top, right, bottom.
 pub fn free(point: [i32; 2]) -> [f32; 4] {
@@ -187,10 +234,33 @@ impl Surface {
 
     pub fn shown(&self) -> bool { self.shown }
 
-    /// Takes the keyboard. Windows allows it only just after a click on one of our windows.
+    pub fn has_keyboard(&self) -> bool { front() == self.window }
+
+    /// Takes the keyboard, just after the person asked to write. The window must already be on the
+    /// screen: Windows gives nothing to a hidden one.
     pub fn take_keyboard(&self) {
-        // SAFETY: the window is ours.
-        unsafe { SetForegroundWindow(self.window) };
+        WRITING.set(self.window as usize);
+        if self.has_keyboard() { return; }
+        // SAFETY: the window is ours. When Windows hesitates, sharing the state of the keyboard with the
+        // program in front convinces it; the sharing ends at once.
+        unsafe {
+            SetForegroundWindow(self.window);
+            let other = front();
+            if other == self.window || other.is_null() || IsHungAppWindow(other) != 0 { return; }
+            let (mine, thread) = (GetCurrentThreadId(), GetWindowThreadProcessId(other, null_mut()));
+            if thread == mine || AttachThreadInput(mine, thread, 1) == 0 { return; }
+            BringWindowToTop(self.window);
+            SetForegroundWindow(self.window);
+            SetFocus(self.window);
+            AttachThreadInput(mine, thread, 0);
+        }
+    }
+
+    /// Gives the keyboard back to the program that had it.
+    pub fn give_keyboard(&self, before: Raw) {
+        WRITING.set(0);
+        // SAFETY: a window that no longer exists is refused without harm.
+        if self.has_keyboard() && !before.is_null() { unsafe { SetForegroundWindow(before) }; }
     }
 
     pub fn events(&self) -> Vec<Event> {
