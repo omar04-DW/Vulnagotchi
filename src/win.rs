@@ -22,6 +22,7 @@ extern "system" {
     fn CreateEventW(security: *const c_void, manual: i32, set: i32, name: *const u16) -> Raw;
     fn SetEvent(event: Raw) -> i32;
     fn WaitForMultipleObjects(count: u32, handles: *const Raw, all: i32, wait: u32) -> u32;
+    fn WaitForSingleObject(handle: Raw, wait: u32) -> u32;
     fn GetLogicalDrives() -> u32;
     fn GetDriveTypeW(root: *const u16) -> u32;
 }
@@ -360,6 +361,38 @@ extern "system" {
     fn IsIconic(window: *mut c_void) -> i32;
     fn ShowWindow(window: *mut c_void, how: i32) -> i32;
     fn SetForegroundWindow(window: *mut c_void) -> i32;
+    fn AllowSetForegroundWindow(program: u32) -> i32;
+    fn MessageBoxW(window: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+}
+
+/// Says that something is broken, when there is no panda to say it.
+pub fn complain(text: &str) {
+    eprintln!("{text}");
+    // SAFETY: both texts end with a zero.
+    unsafe { MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Vulnagotchi").as_ptr(), 0x30) };
+}
+
+/// A bell that has the same name for all the programs sharing this memory. The first one listens to it.
+pub struct Bell(Handle);
+impl Bell {
+    /// None when a panda is already here: the bell has just been rung.
+    pub fn new(memory: &Path) -> io::Result<Option<Self>> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hasher = DefaultHasher::new();
+        memory.to_string_lossy().to_lowercase().hash(&mut hasher);
+        let name = wide(format!("Local\\Vulnagotchi-{:016x}", hasher.finish()));
+        // SAFETY: the name outlives the call. Windows says 183 when the bell already existed.
+        let (raw, error) = unsafe { (CreateEventW(null(), 0, 0, name.as_ptr()), io::Error::last_os_error()) };
+        let bell = Handle::new(raw)?;
+        if error.raw_os_error() != Some(183) { return Ok(Some(Self(bell))); }
+        // SAFETY: the other panda may bring its window in front, since the person has just asked for it.
+        unsafe { AllowSetForegroundWindow(u32::MAX); SetEvent(bell.raw()) };
+        Ok(None)
+    }
+
+    /// True once each time someone rings.
+    // SAFETY: the bell is ours, and nobody waits.
+    pub fn rang(&self) -> bool { unsafe { WaitForSingleObject(self.0.raw(), 0) == 0 } }
 }
 
 /// Shows our page as a window of its own, or brings back the one that is already open.
@@ -426,5 +459,23 @@ impl Watcher {
         let woken = unsafe { WaitForMultipleObjects(handles.len() as u32, handles.as_ptr(), 0, milliseconds) } as usize;
         if woken > 0 && woken <= self.keys.len() { self.arm(woken - 1); }
         woken < handles.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_panda_only_rings_the_bell() {
+        let here = std::env::temp_dir().join(format!("vulnagotchi-cloche-{}", std::process::id()));
+        let first = Bell::new(&here).unwrap().expect("nobody is here");
+        assert!(!first.rang());
+        assert!(Bell::new(&here).unwrap().is_none());
+        assert!(first.rang() && !first.rang());
+        // Another memory is another panda.
+        assert!(Bell::new(&here.join("autre")).unwrap().is_some());
+        drop(first);
+        assert!(Bell::new(&here).unwrap().is_some());
     }
 }
