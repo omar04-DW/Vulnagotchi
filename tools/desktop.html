@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>Le panda sur un bureau dessiné</title>
+<style>
+  /* The desktop is drawn. The panda and its bubble are the real pixels of the program. */
+  * { box-sizing: border-box; margin: 0; }
+  body { position: relative; width: 1000px; height: 560px; overflow: hidden; background: url("../docs/images/bois.webp") center / cover; color: #e9e6da; font: 400 14px/20px Candara, Optima, "Trebuchet MS", sans-serif; }
+  .window { position: absolute; top: 398px; left: 180px; width: 640px; height: 180px; border: 1px solid rgb(243 239 226 / 14%); border-radius: 10px; background: #1b1f18; box-shadow: 0 18px 44px rgb(0 0 0 / 45%); }
+  .bar { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 16px; border-bottom: 1px solid rgb(243 239 226 / 9%); }
+  .bar svg { width: 64px; height: 10px; fill: none; stroke: #a3a18e; stroke-width: 1.2; }
+  .folders { display: grid; grid-template-columns: repeat(7, 1fr); gap: 20px 8px; padding: 24px 20px; text-align: center; }
+  .folders svg { display: block; width: 52px; height: 42px; margin: 0 auto 6px; }
+  .tasks { position: absolute; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: flex-end; gap: 14px; height: 36px; padding: 0 18px; background: rgb(14 17 11 / 88%); font-size: 13px; line-height: 16px; text-align: right; }
+  .tasks img { width: 18px; height: 18px; }
+  .pet, .talk { position: absolute; }
+</style>
+<div class="window">
+  <div class="bar"><span>Documents</span><svg viewBox="0 0 64 10"><path d="M2 5h9M28 1h8v8h-8zM54 1l8 8M62 1l-8 8"/></svg></div>
+  <div class="folders" id="folders"></div>
+</div>
+<div class="tasks"><img src="../ui/icon.svg" alt=""><span>18:46<br>29/12/2026</span></div>
+<script>
+  const folder = '<svg viewBox="0 0 52 42"><path d="M3 9a4 4 0 0 1 4-4h12l5 5h21a4 4 0 0 1 4 4v4H3z" fill="#b87a30"/><path d="M3 15h46v20a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4z" fill="#e2a04c"/></svg>';
+  document.getElementById("folders").innerHTML = ["Cours", "Photos", "Candidatures", "Musique", "Maison", "Recettes", "Voyages"].map((name) => `<div>${folder}${name}</div>`).join("");
+</script>
+</html>

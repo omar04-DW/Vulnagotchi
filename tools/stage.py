@@ -44,7 +44,7 @@ def site():
 
 @contextmanager
 def stage(width, height, scale=1):
-    """Gives a page where `abyss` waits. The clock only moves when `frame` is called."""
+    """Gives a page where `forest` waits. The clock only moves when `frame` is called."""
     with site() as address, sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chromium")
         page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=scale)
