@@ -14,7 +14,7 @@ function ground(fineness) {
   const bumps = (x, z) => 0.05 * Math.sin(x * 2.1 + 1) * Math.cos(z * 2.4) + 0.025 * Math.sin(x * 5.3 + z * 3.1);
   mesh.shape(140, 60, (u, v) => {
     const a = u * Math.PI * 2;
-    const r = 7 * v ** 1.5;
+    const r = 12 * v ** 1.9;
     const [x, z] = [r * Math.sin(a), r * Math.cos(a)];
     return [x, bumps(x, z) * (0.4 + smooth(0.6, 2.5, r) * 2.2) - 0.03 - 0.02 * r * r * smooth(0, -3, z), z];
   }, { color: [0.1, 0.16, 0.04], rough: 0.95, kind: KIND.moss, hair: 0.09, comb: [0.25, 0.5, 0.2] }, () => [0, -3, 0]);

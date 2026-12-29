@@ -290,7 +290,9 @@ void main() {
   float low = smoothstep(.12, -.32, ray.y + .06 * (fbm(ray.xy * 5. + uTime * .03) - .5));
   c = mix(c, uFog * .8, low * .85);
   vec2 q = ray.xy / max(.2, -ray.z) - sun.xy / max(.2, -sun.z);
-  float beam = noise(vec3(atan(q.y, q.x) * 9., uTime * .06, 0.)) * noise(vec3(atan(q.y, q.x) * 23., 3., uTime * .05));
+  // Read around a circle, which has no first and no last point.
+  vec2 way = q / max(length(q), 1e-4);
+  float beam = noise(vec3(way * 9., uTime * .06)) * noise(vec3(way * 23., 3. + uTime * .05));
   c += uSunColor * beam * .15 * smoothstep(2.4, .1, length(q));
   color = vec4(c, 1.);
 }`,
