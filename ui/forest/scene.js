@@ -58,9 +58,7 @@ export class Forest {
     const fineness = software ? 0.45 : 0.8;
     const body = panda(fineness);
     this.panda = { fur: this.renderer.upload(body.fur), solid: this.renderer.upload(body.hard) };
-    const floor = ground(fineness);
-    // Its triangles are laid the other way round: only the side that is seen is painted.
-    this.ground = { fur: this.renderer.upload({ ...floor, index: floor.index.slice().reverse() }) };
+    this.ground = { fur: this.renderer.upload(ground(fineness)) };
     this.still = software || matchMedia("(prefers-reduced-motion: reduce)").matches;
     const grains = new Float32Array(4 * 900);
     for (let index = 0; index < grains.length; index += 4) grains.set([(Math.random() - 0.5) * 9, Math.random() * 5 - 0.4, (Math.random() - 0.6) * 7, Math.random()], index);

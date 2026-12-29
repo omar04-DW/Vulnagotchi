@@ -35,6 +35,7 @@ export class Sculpt {
     rows = Math.max(4, Math.round(rows * this.fineness));
     const first = this.points.length / 3;
     const step = 2e-3;
+    let inward = 0;
     for (let row = 0; row <= rows; row++) {
       for (let column = 0; column <= columns; column++) {
         const [u, v] = [column / columns, row / rows];
@@ -43,7 +44,9 @@ export class Sculpt {
         // At the two ends the columns meet, so the normal is measured a little further.
         const near = Math.min(1 - step, Math.max(step, v));
         let normal = normalize(cross(minus(surface(u + step, near), surface(u - step, near)), minus(surface(u, high), surface(u, low))));
-        if (dot(normal, minus(point, centre(v))) < 0) normal = normal.map((value) => -value);
+        const wrong = dot(normal, minus(point, centre(v))) < 0;
+        if (wrong) normal = normal.map((value) => -value);
+        inward += wrong ? 1 : -1;
         this.add(point, normal, typeof material === "function" ? material(point, u, v, normal) : material);
       }
     }
@@ -51,7 +54,8 @@ export class Sculpt {
       for (let column = 0; column < columns; column++) {
         const a = first + row * (columns + 1) + column;
         const b = a + columns + 1;
-        this.index.push(a, a + 1, b, b, a + 1, b + 1);
+        // The side that is painted is always the outside.
+        if (inward > 0) this.index.push(a, b, a + 1, b, b + 1, a + 1); else this.index.push(a, a + 1, b, b, a + 1, b + 1);
       }
     }
     return this;
