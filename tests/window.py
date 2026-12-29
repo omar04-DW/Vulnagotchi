@@ -156,6 +156,23 @@ def a_still_picture_stops_working(page, panda):
     assert page.evaluate("world.where") == 1
 
 
+def the_head_is_asked_again(page, panda):
+    """The program can stop just before the head is loaded: no error, and it comes the next time."""
+    page.route("**/brain/scene.js", lambda route: route.abort())
+    page.reload()
+    page.wait_for_selector("[data-world=on]", timeout=15_000)
+    go(page, "cerveau", "Dans ma tête")
+    page.wait_for_timeout(3000)
+    assert page.evaluate("[world.goal, world.brain]") == [0, None]
+    page.unroute("**/brain/scene.js")
+    go(page, "", re.compile(r"inquiète|peur|bien ici"))
+    go(page, "cerveau", "Dans ma tête")
+    end = time.time() + 12
+    while page.evaluate("world.goal") != 1:
+        assert time.time() < end, "the head never comes"
+        page.wait_for_timeout(100)
+
+
 def truth(page):
     """What the program itself says, whatever the page shows."""
     return json.loads(page.evaluate("fetch('/api/state', { headers: { 'X-Panda': sessionStorage.getItem('cle') } }).then((answer) => answer.text())"))
@@ -270,7 +287,7 @@ def the_window_says_when_the_panda_is_gone(page, panda):
     assert page.title() != "Vulnagotchi"
 
 
-TESTS = [the_ten_rings_are_explained, a_sentence_becomes_a_task_at_its_time, the_clock_has_the_last_word, what_cannot_be_remembered_is_said, a_task_can_be_done_moved_and_forgotten, the_world_follows_the_pages, a_still_picture_stops_working, the_panda_reminds_what_to_repair, it_stops_speaking_of_what_is_not_wanted, every_attack_is_told_step_by_step, imagining_changes_nothing_for_real, a_danger_frightens_the_panda, no_page_scrolls_sideways, the_window_says_when_the_panda_is_gone]
+TESTS = [the_ten_rings_are_explained, a_sentence_becomes_a_task_at_its_time, the_clock_has_the_last_word, what_cannot_be_remembered_is_said, a_task_can_be_done_moved_and_forgotten, the_world_follows_the_pages, a_still_picture_stops_working, the_head_is_asked_again, the_panda_reminds_what_to_repair, it_stops_speaking_of_what_is_not_wanted, every_attack_is_told_step_by_step, imagining_changes_nothing_for_real, a_danger_frightens_the_panda, no_page_scrolls_sideways, the_window_says_when_the_panda_is_gone]
 
 
 def main():
