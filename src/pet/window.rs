@@ -29,13 +29,15 @@ pub struct Trial {
 #[derive(Clone)]
 pub enum Act { Be(Mood), Climb, Down, Type(String), Touch(Zone), Menu }
 
+/// Opens the big window at one of its pages.
+pub type OpenPage = Box<dyn Fn(&str)>;
+
 #[derive(Default)]
 pub struct Options {
     /// Rung when the program is started a second time.
     pub bell: Option<win::Bell>,
     pub trial: Trial,
-    /// Opens the big window at one of its pages.
-    pub window: Option<Box<dyn Fn(&str)>>,
+    pub window: Option<OpenPage>,
 }
 
 /// The heights that can be chosen, in points of a normal screen. A baby is a little under, an adult a little over.

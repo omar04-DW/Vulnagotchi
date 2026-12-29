@@ -216,7 +216,7 @@ impl Mover {
                 if self.speed[1] <= 0. { return None; }
                 let under = ledges.iter().chain([&floor]).filter(|ledge| before <= ledge.area[1] + 1. && self.y >= ledge.area[1] && ledge.tops.iter().any(|[left, right]| (left..=right).contains(&&self.x))).min_by(|a, b| a.area[1].total_cmp(&b.area[1]));
                 // Below the floor without crossing it: the taskbar has just moved.
-                let Some(ledge) = under.or((self.y > free[3]).then_some(&floor)) else { return None };
+                let ledge = under.or((self.y > free[3]).then_some(&floor))?;
                 let hit = self.speed[1];
                 self.y = ledge.area[1];
                 if hit > u * 24. { self.speed = [self.speed[0] * 0.45, -hit * 0.24]; self.y -= 1.; } else { (self.place, self.speed) = (Place::On(ledge.spot), [0.; 2]); }
