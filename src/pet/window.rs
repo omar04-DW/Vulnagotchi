@@ -1,7 +1,7 @@
 //! The life of the panda on the desktop: what it wants, what it feels, and what it says.
 
 use super::{body::{mix, smooth, Mood, Pose, RINGS}, bubble::{Bubble, Form, Words, Zone}, draft::{Draft, Part}, gl::Raw, motion::{self, Mover, Place, Spot, Step}, paint::{Painter, View, SPAN}, sparks::{Sign, Sparks}, surface::{self, Event, Surface}, world};
-use crate::{brain::{self, Brain, Change, Moment, Task}, checks::{self, State}, health::{Health, News}, sound, win};
+use crate::{brain::{self, Brain, Change, Moment, Task}, advice, checks::{self, Check, State}, health::{Health, News}, sound, win};
 use std::{cell::Cell, f32::consts::FRAC_PI_2, io, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 #[link(name = "user32")]
@@ -27,7 +27,7 @@ pub struct Trial {
 
 /// One step of a test.
 #[derive(Clone)]
-pub enum Act { Be(Mood), Walk(f32), Climb, Down, Type(String), Touch(Zone), Menu, Pretend(Vec<String>) }
+pub enum Act { Be(Mood), Climb, Down, Type(String), Touch(Zone), Menu }
 
 pub struct Options {
     /// Height of the panda, in points of a normal screen.
@@ -53,7 +53,7 @@ impl Dice {
 }
 
 /// What the panda is talking about.
-enum Talk { Say(String, String, f32), Remind(Task), Warn(News), Ask(Draft), Menu, Tasks }
+enum Talk { Say(String, String, f32), Remind(Task), Warn(News), /** Something to repair, until this time. */ Worry(Check, f32), Ask(Draft), Menu, Tasks }
 
 /// 2 and 3: a film or a game fills the screen. 4: a presentation.
 fn screen_state() -> i32 {
@@ -113,6 +113,8 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
     let mut rings = [1f32; RINGS];
     let mut dull = 0f32;
     let mut away = false;
+    // It waits a little before it speaks of its worries: the person has just arrived.
+    let (mut speak, mut named): (f32, Vec<&'static str>) = (40., vec![]);
 
     loop {
         surface::listen();
@@ -205,13 +207,11 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
             next = f32::MAX;
             match act.clone() {
                 Act::Be(chosen) => { mood = chosen; mover.steps.clear(); }
-                Act::Walk(share) => mover.steps = vec![Step::Go(mix(ground[0] + unit, ground[2] - unit, share))],
                 Act::Climb => mover.steps = ledges.iter().filter(|ledge| matches!(ledge.spot, Spot::Window(_))).find_map(|ledge| [-1f32, 1.].into_iter().enumerate().find(|(index, _)| ledge.sides[*index]).map(|(_, side)| Step::Climb(ledge.spot, side))).into_iter().collect(),
                 Act::Down => mover.steps = vec![Step::Down(1.)],
                 Act::Type(text) => letters.extend(text.encode_utf16()),
                 Act::Touch(zone) => touches.push(zone),
                 Act::Menu => menu = true,
-                Act::Pretend(ids) => health.pretend(ids),
             }
         }
 
@@ -241,6 +241,20 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 if news.better { react(Mood::Eating, 6.); talk = Some(Talk::Say("Merci".into(), format!("{} : {}", news.title, news.seen), time + 5.)); } else { talk = Some(Talk::Warn(news)); }
             }
         }
+        // It reminds of what is left to repair: a few times a day, one thing at a time, never to an empty chair.
+        if talk.is_none() && mood != Mood::Asleep && time > speak && trial.play.is_empty() {
+            speak = time + 60.;
+            if !health.resting(now) && !health.pretending() && alone() < 60. {
+                if let Some(check) = health.worry(&named) {
+                    if named.contains(&check.id) { named.clear(); }
+                    named.push(check.id);
+                    health.rest(now + 180);
+                    react(Mood::Calling, 2.4);
+                    hop_speed = 4.;
+                    talk = Some(Talk::Worry(check, time + 45.));
+                }
+            }
+        }
         // The notes sound again after one minute, then every five, until someone answers.
         if matches!(talk, Some(Talk::Remind(_))) && time > rung {
             sound::ring();
@@ -266,6 +280,13 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 if index == 0 { win::open(news.page); }
                 following = Some(None);
             },
+            Some(Talk::Worry(check, until)) => match button {
+                Some(0) => { if let Some(window) = &options.window { window(&format!("anneau/{}", check.ring + 1)); } following = Some(None); }
+                Some(1) => { win::open(check.page); following = Some(None); }
+                Some(2) => { health.rest(now - now.rem_euclid(1440) + 1440 + 9 * 60); following = say("D’accord", "Je t’en reparle demain"); }
+                Some(_) => following = Some(None),
+                None => if time > *until { following = Some(None); },
+            },
             Some(Talk::Tasks) => if let Some(index) = button {
                 if let (1, Some(window)) = (index, &options.window) { window("cerveau"); }
                 following = Some((index == 0).then(|| Talk::Ask(Draft::default())));
@@ -274,12 +295,20 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 Some(0) => following = Some(Some(Talk::Ask(Draft::default()))),
                 Some(1) => following = Some(Some(Talk::Tasks)),
                 Some(2) => { if let Some(window) = &options.window { window(""); } following = Some(None); }
-                Some(3) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
-                Some(4) => {
+                Some(3) => following = match health.worry(&named) {
+                    Some(check) => {
+                        if named.contains(&check.id) { named.clear(); }
+                        named.push(check.id);
+                        Some(Some(Talk::Worry(check, f32::MAX)))
+                    }
+                    None => { react(Mood::Joy, 1.5); say("Je me sens bien", "Rien à réparer chez toi") }
+                },
+                Some(4) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
+                Some(5) => {
                     let wanted = !win::comes_with_windows();
                     following = match win::come_with_windows(wanted) { Ok(()) if wanted => say("D’accord", "Je viendrai chaque fois que tu allumes le PC"), Ok(()) => say("D’accord", "Je ne viendrai que si tu m’appelles"), Err(_) => say("Windows a refusé", "Rien n’a changé") };
                 }
-                Some(5) => break,
+                Some(6) => break,
                 Some(_) => following = Some(None),
                 None => {}
             },
@@ -420,7 +449,12 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
             Talk::Say(title, detail, _) => Words { title: title.clone(), detail: detail.clone(), ..Default::default() },
             Talk::Remind(task) => Words { title: task.text.clone(), detail: task.due.map(|due| if now - due < 2 { "C’est l’heure".into() } else { format!("Prévu {}", brain::say(due, now)) }).unwrap_or_default(), buttons: vec!["C’est fait", "Dans 10 min", "Demain"], ..Default::default() },
             Talk::Warn(news) => Words { title: news.title.into(), detail: news.seen.clone(), buttons: vec!["Réparer", "Plus tard"], ..Default::default() },
-            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Ma forêt", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
+            Talk::Worry(check, _) => {
+                let advice = advice::about(check.id);
+                let time = format!("{} min{}", advice.minutes, if advice.restart { ", avec un redémarrage" } else { "" });
+                Words { title: advice.say.into(), detail: format!("{} : {}\nPour réparer : {time}", check.title, check.seen), buttons: vec!["Explique-moi", "Réparer", "Demain", "Fermer"], ..Default::default() }
+            }
+            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Ma forêt", "Comment tu vas ?", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
             Talk::Tasks => Words { title: "Dans ma tête".into(), detail: list(&brain.lock().unwrap(), now), buttons: vec!["Retenir une tâche", "Voir mon cerveau", "Fermer"], ..Default::default() },
             Talk::Ask(draft) => {
                 let detail = if !draft.problem.is_empty() { draft.problem.clone() } else { match draft.due() { None => "Choisis une heure pour que je te le rappelle".into(), Some(due) if due <= now => "Cette heure est déjà passée".into(), Some(due) => format!("Rappel {}", brain::say(due, now)) } };
