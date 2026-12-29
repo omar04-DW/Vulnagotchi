@@ -85,6 +85,22 @@ export function panda(fineness = 1) {
   return sitting;
 }
 
+/** The bamboo that it holds in its left hand to eat, or to thank. */
+export function bamboo(fineness = 1) {
+  const stick = new Sculpt(fineness);
+  const [low, high] = [[0.6, -0.16, 0.56], [-0.4, 0.16, 0.9]];
+  const along = (t) => low.map((value, axis) => mix(value, high[axis], t));
+  stick.on(BONE.handL);
+  stick.tube(along, (t) => 0.05 + 0.014 * Math.exp(-260 * (((t * 4) % 1) - 0.5) ** 2), (_, u, v) => ({ color: blend([0.07, 0.17, 0.025], [0.2, 0.3, 0.06], smooth(0.2, 1, v)), rough: 0.35 }), 12, 60);
+  // Long thin leaves near the tip
+  for (const [start, dx, dy, dz] of [[0.72, -0.16, 0.36, 0.1], [0.84, -0.34, 0.2, 0.04], [0.97, -0.36, -0.1, 0.14], [0.8, 0.02, -0.3, 0.2], [0.95, -0.2, 0.36, 0.2]]) {
+    const root = along(start);
+    const leaf = curve([root, [root[0] + dx * 0.5, root[1] + dy * 0.6, root[2] + dz * 0.6], [root[0] + dx, root[1] + dy * 0.85, root[2] + dz]]);
+    stick.tube(leaf, (t) => 0.066 * Math.sin(Math.PI * Math.min(1, t * 0.9 + 0.1)) ** 0.8, { color: [0.05, 0.19, 0.03], rough: 0.6 }, 8, 14);
+  }
+  return stick.done();
+}
+
 function build(fineness, stands) {
   const [HEAD, tailPath] = [HEADS[stands], TAILS[stands]];
   const pick = (sitting, standing) => (stands ? standing : sitting);

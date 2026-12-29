@@ -49,7 +49,7 @@ def stage(width, height, scale=1):
         browser = playwright.chromium.launch(channel="chromium")
         page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=scale)
         page.goto(f"{address}/stage")
-        page.wait_for_function("document.title === 'ready'")
+        page.wait_for_function("document.title === 'ready'", timeout=15_000)
         page.evaluate("forest.run = (seconds) => { for (let t = 0; t < seconds; t += 1 / 30) { forest.time += 1 / 30; forest.frame(1 / 30); } }")
         yield page
         browser.close()

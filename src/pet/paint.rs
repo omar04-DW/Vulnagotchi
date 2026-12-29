@@ -15,7 +15,7 @@ pub struct Painter {
     fur: Program,
     solid: Program,
     film: Program,
-    meshes: [Mesh; 2],
+    meshes: [Mesh; 3],
     pub pivots: Box<[[[f32; 3]; BONES]; 2]>,
     empty: u32,
     depth: u32,
@@ -36,15 +36,21 @@ pub struct View<'a> {
     /// How ill it looks: a dull coat, 0 to 1.
     pub dull: f32,
     pub glow: [f32; 3],
-    /// How far the body stands from the middle of the picture, in its own units.
+    /// How far the body stands from its feet along its own length, in its own units.
     pub shift: f32,
+    /// Turned like the hand of a clock: a quarter of a turn on a wall.
+    pub roll: f32,
+    /// Wider and lower when it lands: 0 for its usual shape.
+    pub squash: f32,
+    /// How dark its shadow is. There is none in the air nor on a wall.
+    pub shade: f32,
+    pub bamboo: bool,
     pub layers: i32,
 }
 
-/// How many units of the body fit in the height of the picture.
-pub const TALL: f32 = 2.95;
-/// Where the ground is, from the bottom.
-pub const FLOOR: f32 = 0.09;
+/// How many units of the body fit in the picture, which is square. The feet are in the middle: the
+/// body can turn around them.
+pub const SPAN: f32 = 6.2;
 
 impl Painter {
     pub fn new(dc: Raw) -> io::Result<Self> {
@@ -55,9 +61,9 @@ impl Painter {
 
         let number = |at: usize| u32::from_le_bytes(BODY[at..at + 4].try_into().expect("four bytes"));
         let mut pivots = Box::new([[[0.; 3]; BONES]; 2]);
-        for (index, value) in pivots.iter_mut().flatten().flatten().enumerate() { *value = f32::from_bits(number(16 + index * 4)); }
-        let mut at = 16 + 2 * BONES * 12;
-        let meshes = [0, 8].map(|place| {
+        for (index, value) in pivots.iter_mut().flatten().flatten().enumerate() { *value = f32::from_bits(number(24 + index * 4)); }
+        let mut at = 24 + 2 * BONES * 12;
+        let meshes = [0, 8, 16].map(|place| {
             let (points, count) = (number(place) as usize * 64, number(place + 4) as usize);
             let (data, index) = (&BODY[at..at + points], &BODY[at + points..at + points + count * 2]);
             at += points + (count * 2).next_multiple_of(4);
@@ -131,17 +137,17 @@ impl Painter {
         let gl = &self.gl;
         // A camera far away with a long lens, like in a portrait. The ground stays at the same height.
         let far = 15.;
-        let f = 2. * far / TALL;
+        let f = 2. * far / SPAN;
         let (near, end) = (far - 5., far + 5.);
         let lens: Matrix = [f * h / w, 0., 0., 0., 0., f, 0., 0., 0., 0., (end + near) / (near - end), -1., 0., 0., 2. * end * near / (near - end), 0.];
-        let middle = TALL * (0.5 - FLOOR);
         let tilt = 0.09f32;
         let mut away = turn(0, tilt);
-        away[12..15].copy_from_slice(&[0., -middle, -far]);
+        away[12..15].copy_from_slice(&[0., 0., -far]);
         let camera = multiply(&lens, &away);
-        let eye = [0., middle + far * tilt.sin(), far * tilt.cos()];
-        let mut model = turn(1, view.turned);
-        model[12] = view.shift;
+        let eye = [0., far * tilt.sin(), far * tilt.cos()];
+        let mut place = turn(0, 0.);
+        (place[0], place[5], place[10], place[12]) = (1. + view.squash * 0.5, 1. - view.squash, 1. + view.squash * 0.5, view.shift);
+        let model = multiply(&turn(2, view.roll), &multiply(&place, &turn(1, view.turned)));
         let bones = view.pose.skeleton(&self.pivots);
         let beat = (view.time * if view.mood == Mood::Scared { 9. } else { 4.2 }).sin().max(0.).powi(6);
 
@@ -154,7 +160,10 @@ impl Painter {
             (gl.clear_color)(0., 0., 0., 0.);
             (gl.clear)(0x4100);
             (gl.bind_texture)(0x0DE1, self.depth);
-            for (program, mesh, layers) in [(&mut self.solid, &self.meshes[1], 1), (&mut self.fur, &self.meshes[0], view.layers)] {
+            for (which, layers) in [(1, 1), (2, 1), (0, view.layers)] {
+                if which == 2 && !view.bamboo { continue; }
+                let mesh = &self.meshes[which];
+                let program = if which == 0 { &mut self.fur } else { &mut self.solid };
                 program.start(gl);
                 let mut off = turn(0, 0.);
                 off[12] = 9.;
@@ -163,7 +172,7 @@ impl Painter {
                     ("uLayers", &[view.layers as f32]), ("uWind", &[0.03 * (view.time * 0.4).sin() + 0.02]), ("uEye", &eye), ("uSun", &[7., 11., -5.]), ("uSunColor", &[1.75, 1.3, 0.92]),
                     ("uSky", &[0.5, 0.53, 0.56]), ("uGround", &[0.17, 0.15, 0.13]), ("uFog", &[0.; 3]), ("uMist", &[0.]), ("uRings", &view.rings), ("uWet", &[0.]), ("uDull", &[view.dull]),
                     // Finer hair than the picture can show would only make noise.
-                    ("uFine", &[(h / 7.).clamp(38., 88.)]), ("uGlow", &view.glow), ("uBeat", &[beat]), ("uGaze", &view.look),
+                    ("uFine", &[(h / SPAN * 0.42).clamp(38., 88.)]), ("uGlow", &view.glow), ("uBeat", &[beat]), ("uGaze", &view.look),
                 ] { program.set(gl, name, values); }
                 (gl.bind_array)(mesh.body);
                 if layers > 1 {
@@ -183,8 +192,8 @@ impl Painter {
             (gl.bind_texture)(0x0DE1, self.textures[0]);
             (gl.bind_array)(self.empty);
             self.film.start(gl);
-            let wide = (0.62 + 0.55 * view.pose.stance * view.turned.sin().abs()) * h / w / TALL;
-            self.film.set(gl, "uFloor", &[0.5 + view.shift * h / w / TALL, wide * 1.15, FLOOR + 0.004, 0.5]);
+            let wide = (0.62 + 0.55 * view.pose.stance * view.turned.sin().abs()) * h / w / SPAN;
+            self.film.set(gl, "uFloor", &[0.5 + view.shift * h / w / SPAN, wide * 1.15, 0.502, 0.5 * view.shade]);
             (gl.draw_arrays)(4, 0, 3);
             (gl.read_pixels)(0, 0, size[0], size[1], 0x80E1, 0x1401, pixels.as_mut_ptr());
             match (gl.get_error)() { 0 => Ok(()), code => Err(io::Error::other(format!("OpenGL error {code:#x}"))) }
