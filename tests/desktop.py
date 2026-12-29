@@ -16,7 +16,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PROGRAM = ROOT / "target" / "release" / "vulnagotchi.exe"
+PROGRAM = Path(os.environ.get("VULNAGOTCHI", ROOT / "target" / "release" / "vulnagotchi.exe"))
 user32 = ctypes.WinDLL("user32")
 user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 WINDOW = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
@@ -112,7 +112,7 @@ def main():
             user32.PostMessageW(body, 0x205, 0, 0)
             until(bubble, 5, "no second menu")
             time.sleep(0.3)
-            click(talk, 62, 163)
+            click(talk, 220, 163)
             assert panda.wait(5) == 0
             print("ok   it leaves when asked")
         finally:
