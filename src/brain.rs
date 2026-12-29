@@ -244,6 +244,8 @@ pub fn understand(sentence: &str, now: Moment) -> Understood {
     Understood { text, due, repeat }
 }
 
+pub fn clean(sentence: &str) -> String { sentence.chars().filter(|letter| !letter.is_control()).take(300).collect() }
+
 #[derive(Clone, Debug)]
 pub struct Task {
     pub id: u32,
@@ -277,8 +279,11 @@ impl Brain {
     }
 
     pub fn add(&mut self, sentence: &str, now: Moment) -> Result<Task, String> {
-        let sentence: String = sentence.chars().filter(|letter| !letter.is_control()).take(300).collect();
-        let Understood { text, due, repeat } = understand(&sentence, now);
+        self.add_at(understand(&clean(sentence), now), now)
+    }
+
+    /// The same, when the time was chosen on the clock.
+    pub fn add_at(&mut self, Understood { text, due, repeat }: Understood, now: Moment) -> Result<Task, String> {
         if text.is_empty() { return Err("Dis-moi quoi faire, pas seulement quand".into()); }
         if due.is_some_and(|due| due <= now) { return Err("Cette date est déjà passée".into()); }
         if self.tasks.len() >= 500 { return Err("Ma mémoire est pleine : efface d’abord des tâches finies".into()); }
@@ -316,6 +321,13 @@ impl Task {
     pub fn json(&self) -> Json {
         map! { "id": self.id, "text": self.text.as_str(), "due": self.due.map(|due| due as f64), "repeat": self.repeat.name(), "done": self.done.map(|done| done as f64) }
     }
+}
+
+/// "aujourd’hui", "demain", "lun. 4 janv."
+pub fn short_day(day: i64, today: i64) -> String {
+    const NAMES: [&str; 12] = ["janv.", "févr.", "mars", "avril", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    let (_, month, number) = date(day);
+    match day - today { 0 => "Aujourd’hui".into(), 1 => "Demain".into(), _ => format!("{}. {number} {}", &WEEK[weekday(day) as usize][..3], NAMES[month as usize - 1]) }
 }
 
 /// "aujourd’hui à 14 h", "demain à 9 h 30", "lundi 4 janvier à 9 h"
