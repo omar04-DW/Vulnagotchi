@@ -27,5 +27,8 @@ export function near(moment, now) {
   return days === 0 ? `à ${hour(moment)}` : days === 1 ? `demain, ${hour(moment)}` : days < 7 ? `${short(moment)}, ${hour(moment)}` : date(moment);
 }
 
+/** "une attaque", "trois attaques" */
+export const many = (value, name) => `${value === 1 ? "une" : count(value)} ${name}${value > 1 ? "s" : ""}`;
+
 export const REPEATS = [["", "Une fois"], ["jour", "Chaque jour"], ["travail", "En semaine"], ["semaine", "Chaque semaine"], ["mois", "Chaque mois"]];
 export const repeatName = (name) => REPEATS.find(([known]) => known === name)?.[1] ?? "Une fois";

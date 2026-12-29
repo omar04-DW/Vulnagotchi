@@ -4,10 +4,13 @@
 const SVG = "http://www.w3.org/2000/svg";
 const LIVE = new Set(["value", "checked", "disabled"]);
 
+/** In French, a sign like « or ? never stays alone at the end or the start of a line. */
+export const tidy = (text) => text.replace(/« /g, "«\u00a0").replace(/ ([»?!:;])/g, "\u00a0$1").replace(/(\d) min/g, "$1\u00a0min");
+
 function build(node, props, children) {
   node.props = props ?? {};
   for (const [key, value] of Object.entries(node.props)) set(node, key, value);
-  node.append(...children.flat(4).filter((child) => child !== null && child !== undefined && child !== false && child !== ""));
+  node.append(...children.flat(4).filter((child) => child !== null && child !== undefined && child !== false && child !== "").map((child) => (typeof child === "string" ? tidy(child) : child)));
   return node;
 }
 

@@ -1,7 +1,8 @@
 // How the panda feels, and the ten rings of its tail.
 
-import { h, icon, ring } from "../dom.js";
+import { h, icon, ring, say } from "../dom.js";
 import { count, upper } from "../words.js";
+import { pretending } from "./attacks.js";
 
 const ORDER = ["bon", "cache", "conseil", "faible", "danger"];
 const STATES = { bon: "Tout va bien", cache: "Caché", conseil: "Conseil", faible: "À réparer", danger: "Danger" };
@@ -23,7 +24,7 @@ function feeling({ checks }) {
   if (!checks.length) return ["Je regarde ton PC", "Une seconde, je fais le tour de ses protections"];
   const [danger, weak] = ["danger", "faible"].map((state) => checks.filter((check) => check.state === state));
   if (danger.length) return [danger.length > 1 ? `${upper(count(danger.length))} dangers me font peur` : "Un danger me fait peur", `${danger[0].title} : ${danger[0].seen.charAt(0).toLowerCase()}${danger[0].seen.slice(1)}`];
-  if (weak.length) return [weak.length > 1 ? `${upper(count(weak.length))} choses m’inquiètent` : "Une chose m’inquiète", "Ma queue perd un peu de lumière. Choisis un anneau terni et je t’explique comment le rallumer"];
+  if (weak.length) return [weak.length > 1 ? `${upper(count(weak.length))} choses m’inquiètent` : "Une chose m’inquiète", "Ma queue perd un peu de lumière. Choisis un anneau terni : je t’explique pourquoi, et comment le rallumer"];
   return ["Je me sens bien ici", `J’ai regardé ${checks.length} réglages de ton PC et rien ne m’inquiète`];
 }
 
@@ -48,7 +49,33 @@ export function forest({ state: { health }, hover }) {
     health.checks.length > 0 && growth(health));
 }
 
-export function oneRing({ state: { health }, id, act }) {
+const DAY = 1440;
+
+/** One protection, explained: what it is for, what a pirate would do, and the way to repair it. */
+function oneCheck(check, { state: { health, now }, act, chosen }) {
+  const good = check.state === "bon";
+  const hidden = check.state === "cache";
+  const quiet = health.quiet.includes(check.id);
+  const against = health.attacks.filter((attack) => attack.walls.some(({ needs }) => needs.includes(check.id)));
+  const tomorrow = async () => { if (await act("remember", { sentence: `Réparer : ${check.title}`, due: (Math.floor(now / DAY) + 1) * DAY + 540, repeat: "" })) say("C’est noté dans ma tête. Je te le rappelle demain à 9 h"); };
+  return h("li", { key: check.id }, h("details", { class: check.state, open: check.id === chosen || (!chosen && ["danger", "faible"].includes(check.state)) },
+    h("summary", null, ring(check.state), h("span", { class: "grow" }, h("strong", null, check.title), h("small", null, check.seen)), !good && h("span", { class: "state" }, STATES[check.state])),
+    h("div", { class: "why" },
+      h("h3", null, "À quoi ça sert"), h("p", null, check.why),
+      h("h3", null, "Ce qu’un pirate ferait"), h("p", null, check.pirate),
+      !good && !hidden && [
+        h("h3", null, "Comment réparer"),
+        h("ol", { class: "steps" }, h("li", null, "Clique sur « Ouvrir le réglage », juste en dessous"), check.steps.map((step) => h("li", null, step))),
+        h("h3", null, "Ce qui change pour toi"), h("p", null, `${check.change}. Compte ${check.minutes} min${check.restart ? ", avec un redémarrage" : ""}`)],
+      against.length > 0 && [h("h3", null, "Ce que ça arrête"), h("p", { class: "links" }, against.map((attack) => h("a", { href: `#/attaque/${attack.id}` }, attack.title)))],
+      h("div", { class: "actions" },
+        h("button", { class: good || hidden ? null : "primary", onclick: () => act("open", { id: check.id }) }, icon("open"), good || hidden ? "Voir le réglage" : "Ouvrir le réglage"),
+        !good && !hidden && h("button", { onclick: tomorrow }, "Rappelle-le-moi demain"),
+        !good && !hidden && h("button", { class: "bare", onclick: () => act("hush", { id: check.id, quiet: !quiet }) }, quiet ? "Tu peux m’en reparler" : "Ne m’en parle plus")))));
+}
+
+export function oneRing(context) {
+  const { state: { health }, id } = context;
   const index = Number(id) - 1;
   const about = health.rings[index];
   if (!about) return h("section", { class: "column", key: "lost" }, h("h1", null, "Cet anneau n’existe pas"), h("p", null, h("a", { href: "#/" }, "Retour à la forêt")));
@@ -56,13 +83,8 @@ export function oneRing({ state: { health }, id, act }) {
   return h("section", { class: "column", key: `ring-${index}` },
     h("a", { class: "back", href: "#/" }, icon("back"), "Tous les anneaux"),
     h("h1", null, about.name), h("p", { class: "lead" }, about.about),
-    h("ul", { class: "checks" }, checks.map((check) => {
-      const good = check.state === "bon";
-      return h("li", { key: check.id }, h("details", { class: check.state, open: check.state === "danger" || check.state === "faible" },
-        h("summary", null, ring(check.state), h("span", { class: "grow" }, h("strong", null, check.title), h("small", null, check.seen)), !good && h("span", { class: "state" }, STATES[check.state])),
-        h("div", { class: "why" }, h("p", null, check.why),
-          !good && check.state !== "cache" && h("p", null, h("strong", null, "Comment faire. "), check.how),
-          h("button", { class: good ? null : "primary", onclick: () => act("open", { id: check.id }) }, icon("open"), good ? "Voir le réglage" : "Ouvrir le réglage"))));
-    })),
+    pretending(context.state, context.act),
+    context.says,
+    h("ul", { class: "checks" }, checks.map((check) => oneCheck(check, context))),
     h("p", { class: "muted" }, "Je ne change jamais un réglage moi-même. Je t’ouvre la bonne page, et c’est toi qui décides"));
 }

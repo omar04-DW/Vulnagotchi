@@ -2,12 +2,15 @@
 
 import { h, morph, say as tell } from "./dom.js";
 import { follow, post } from "./link.js";
+import { attacks, oneAttack, played } from "./pages/attacks.js";
 import { brain, look, waiting } from "./pages/brain.js";
 import { forest, oneRing, worst } from "./pages/forest.js";
+import { bubble, length, speech } from "./pages/speech.js";
+import { whatIf } from "./pages/whatif.js";
 import { near } from "./words.js";
 
-const PAGES = { "": forest, anneau: oneRing, cerveau: brain };
-const [top, page, labels] = ["top", "page", "labels"].map((id) => document.getElementById(id));
+const PAGES = { "": forest, anneau: oneRing, attaques: attacks, attaque: oneAttack, "et-si": whatIf, cerveau: brain };
+const [top, page, labels, balloon] = ["top", "page", "labels", "bubble"].map((id) => document.getElementById(id));
 /** The picture above the words, in a window that is small or tall. The style sheet says the same. */
 const stacked = matchMedia("(max-width: 899px), (max-aspect-ratio: 5/6)");
 /** Where the column of words ends, in a wide window. */
@@ -17,8 +20,8 @@ const memory = {};
 let [state, world, shown, gone, frightened] = [null, null, null, null, 0];
 
 const route = () => {
-  const [name, id] = location.hash.replace(/^#\/?/, "").split("/");
-  return PAGES[name] ? { name, id } : { name: "", id: undefined };
+  const [name, id, chosen] = location.hash.replace(/^#\/?/, "").split("/");
+  return Object.hasOwn(PAGES, name) ? { name, id, chosen } : { name: "" };
 };
 
 /** Asks the program for something. The new state arrives by itself afterwards. */
@@ -45,15 +48,32 @@ function render() {
     return;
   }
   if (!state) return;
-  const { name, id } = route();
+  const { name, id, chosen } = route();
   const late = state.tasks.filter((task) => task.done === null && task.due !== null && task.due <= state.now).length;
   const link = (path, label, on, extra) => h("a", { href: `#/${path}`, "aria-current": on ? "page" : null }, label, extra);
-  morph(top, [h("a", { class: "brand", href: "#/" }, mark(), "Vulnagotchi"), h("nav", { "aria-label": "Pages" }, link("", "Forêt", name !== "cerveau"), link("cerveau", "Cerveau", name === "cerveau", late > 0 && h("span", { class: "count", "aria-label": `${late} en attente` }, late)))]);
-  morph(page, [PAGES[name]({ state, act, id, memory, refresh: render, choose, hover: (index) => { if (world) { world.forest.hot = index; world.dirty = true; } } })]);
+  morph(top, [h("a", { class: "brand", href: "#/" }, mark(), "Vulnagotchi"), h("nav", { "aria-label": "Pages" }, link("", "Forêt", name === "" || name === "anneau"), link("attaques", "Attaques", name.startsWith("attaque")), link("et-si", "Et si ?", name === "et-si"), link("cerveau", "Cerveau", name === "cerveau", late > 0 && h("span", { class: "count", "aria-label": `${late} en attente` }, late)))]);
+  const context = {
+    state, act, id, chosen, memory, refresh: render, choose,
+    hover: (index) => { if (world) { world.forest.hot = index; world.dirty = true; } },
+    play: (attack) => { if (memory.attack !== attack) { memory.attack = attack; render(); } },
+    focus: (wall) => { if (world?.forest.attack) { world.forest.attack.focus = wall; world.dirty = true; } },
+  };
+  const words = speech(name, context);
+  // Close to a ring its head is out of the picture: the bubble then belongs to the page.
+  const floating = Boolean(words && world && name !== "anneau" && !stacked.matches);
+  const says = words && !floating ? bubble(words, false) : null;
+  morph(balloon, floating ? [bubble(words, true)] : []);
+  balloon.classList.toggle("below", Boolean(words?.below));
+  if (words && world && words.text !== memory.said) world.forest.talking = length(words);
+  memory.said = words?.text;
+  const body = PAGES[name]({ ...context, says });
+  if (says && name !== "anneau") body.querySelector("h1").before(says);
+  morph(page, [body]);
   document.body.dataset.page = name || "foret";
-  const place = `${name}/${id ?? ""}`;
+  const place = `${name}/${id ?? ""}/${chosen ?? ""}`;
   if (place !== shown) {
     if (shown !== null) { scrollTo(0, 0); page.focus({ preventScroll: true }); }
+    if (chosen) page.querySelector(`details[open]`)?.scrollIntoView({ block: "nearest" });
     shown = place;
   }
   if (world) stage(name, id);
@@ -64,7 +84,7 @@ function stage(name, id) {
   const { health, tasks, now } = state;
   const narrow = stacked.matches;
   const { forest: wood } = world;
-  Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" ? 0.72 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
+  Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" || name === "et-si" ? 0.76 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
   world.settled = 0;
   world.renderer.words = WORDS / innerWidth;
   wood.lift = narrow ? -1.1 : 0;
@@ -72,6 +92,11 @@ function stage(name, id) {
   wood.away = narrow ? null : Math.max(1, (0.77 * innerHeight) / (innerWidth - WORDS - 12));
   wood.near = name === "anneau" && health.rings[id - 1] ? id - 1 : null;
   if (name !== "") wood.hot = wood.near;
+  const attack = played(name, id, state, memory);
+  wood.attack = attack && { id: attack.id, walls: attack.walls.map(({ stands }) => stands), focus: wood.attack?.focus ?? null };
+  // Far enough to see the walls whole, in the place that the words leave.
+  const room = narrow ? Math.min(0.45 * innerHeight, innerWidth) : Math.min(0.97 * innerHeight, innerWidth - WORDS);
+  wood.wide = Math.min(narrow ? 24 : 13.5, (9.73 * innerHeight) / room);
   const most = worst(health.checks);
   wood.mood = !health.checks.length ? "calm" : most === "danger" ? (performance.now() < frightened ? "scared" : "sick") : most === "faible" ? "calm" : "happy";
   wood.rings = health.rings.map((_, index) => ({ danger: 0, faible: 0.42 })[worst(health.checks.filter((check) => check.ring === index))] ?? 1);
@@ -87,8 +112,24 @@ function stage(name, id) {
   world.go(name === "cerveau" ? "brain" : "forest");
 }
 
+/** The bubble stays above the head of the panda, or under its feet when the sky is taken. */
+function follows() {
+  const says = balloon.firstElementChild;
+  if (!says || !world.forest.places) return;
+  const { top: head, feet } = world.forest.places;
+  const below = balloon.classList.contains("below");
+  const [w, high] = [says.offsetWidth, says.offsetHeight];
+  const x = (below ? feet : head).x * innerWidth;
+  const left = Math.max(WORDS + 16, Math.min(innerWidth - w - 16, x - w / 2));
+  const y = below ? Math.min(innerHeight - high - 16, feet.y * innerHeight + 24) : Math.max(16, head.y * innerHeight - high - 20);
+  says.style.transform = `translate(${left.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  says.style.setProperty("--point", `${Math.max(24, Math.min(w - 24, x - left)).toFixed(1)}px`);
+  balloon.style.opacity = Math.max(0, 1 - world.where * 8);
+}
+
 /** The words that follow the cells. */
 function float() {
+  follows();
   const head = world.brain;
   const inside = head && world.where > 0.86 && route().id !== "souvenirs";
   const wanted = inside ? head.tasks.slice(0, 9).map((task) => ({ task, at: head.project(task.place) })).filter(({ at }) => at && at.far > 1.6 && at.far < 17 && at.y < 0.86 && at.y > 0.06 && at.x < 0.94 && at.x * innerWidth > (stacked.matches ? 100 : 600)) : [];
