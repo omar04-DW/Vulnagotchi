@@ -260,6 +260,8 @@ pub struct Task {
 pub struct Brain {
     path: PathBuf,
     pub tasks: Vec<Task>,
+    /// Grows at each change, so that the window knows when to look again.
+    pub version: u64,
 }
 
 impl Brain {
@@ -271,7 +273,7 @@ impl Brain {
             // After a restart, it comes again for what was not answered.
             done: moment(task.get("done")), told: false,
         }).collect();
-        Self { path, tasks }
+        Self { path, tasks, version: 0 }
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -289,6 +291,7 @@ impl Brain {
         if self.tasks.len() >= 500 { return Err("Ma mémoire est pleine : efface d’abord des tâches finies".into()); }
         let task = Task { id: self.tasks.iter().map(|task| task.id).max().unwrap_or(0) + 1, text, due, repeat, done: None, told: false };
         self.tasks.push(task.clone());
+        self.version += 1;
         self.save().map_err(|error| error.to_string())?;
         Ok(task)
     }
@@ -299,6 +302,7 @@ impl Brain {
     }
 
     pub fn change(&mut self, id: u32, change: Change, now: Moment) -> io::Result<()> {
+        self.version += 1;
         if change == Change::Forget { self.tasks.retain(|task| task.id != id); }
         if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
             task.told = false;

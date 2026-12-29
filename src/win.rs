@@ -344,6 +344,40 @@ pub fn come_with_windows(wanted: bool) -> io::Result<()> {
     if status == 0 || (!wanted && status == 2) { Ok(()) } else { Err(io::Error::from_raw_os_error(status)) }
 }
 
+#[link(name = "bcrypt")]
+extern "system" { fn BCryptGenRandom(kind: *mut c_void, out: *mut u8, size: u32, flags: u32) -> i32; }
+
+/// Numbers that nobody can guess.
+pub fn random<const N: usize>() -> io::Result<[u8; N]> {
+    let mut bytes = [0u8; N];
+    // SAFETY: the size is the one of the array. Flag 2 uses the generator of Windows.
+    if unsafe { BCryptGenRandom(std::ptr::null_mut(), bytes.as_mut_ptr(), N as u32, 2) } == 0 { Ok(bytes) } else { Err(io::Error::last_os_error()) }
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> *mut c_void;
+    fn IsIconic(window: *mut c_void) -> i32;
+    fn ShowWindow(window: *mut c_void, how: i32) -> i32;
+    fn SetForegroundWindow(window: *mut c_void) -> i32;
+}
+
+/// Shows our page as a window of its own, or brings back the one that is already open.
+pub fn show(address: &str) {
+    // SAFETY: both names end with a zero, and a window that is gone is refused without harm.
+    unsafe {
+        let window = FindWindowW(wide("Chrome_WidgetWin_1").as_ptr(), wide("Vulnagotchi").as_ptr());
+        if !window.is_null() {
+            if IsIconic(window) != 0 { ShowWindow(window, 9); }
+            SetForegroundWindow(window);
+            return;
+        }
+    }
+    let edge = [Root::User, Root::Machine].into_iter().find_map(|root| if let Found::Yes(path) = text(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe", "") { Some(PathBuf::from(path)) } else { None }).filter(|path| path.is_file());
+    let opened = edge.is_some_and(|edge| std::process::Command::new(edge).args([&format!("--app={address}"), "--window-size=1360,880"]).spawn().is_ok());
+    if !opened { open(address); }
+}
+
 /// Opens a page of the settings, or an address, like a click on it would.
 pub fn open(target: &str) {
     // SAFETY: the texts outlive the call.

@@ -5,6 +5,7 @@ mod checks;
 mod health;
 mod json;
 mod pet;
+mod server;
 mod signature;
 mod sound;
 mod store;
@@ -26,6 +27,16 @@ fn main() {
     let health = health::Health::open(store::home().join("vie.json"), win::clock());
     health.watch();
     let mut options = pet::Options { trial: std::env::var_os("VULNAGOTCHI_TRIAL").map(|folder| trial(folder.into())).unwrap_or_default(), ..Default::default() };
+    // Only the window, for those who do not want an animal on their desktop, and for the tests.
+    let alone = std::env::args().any(|argument| argument == "--sans-panda");
+    match server::Server::start(brain.clone(), health.clone()) {
+        Ok(server) if alone => {
+            println!("{}", server.address(""));
+            loop { std::thread::park(); }
+        }
+        Ok(server) => options.window = Some(Box::new(move |page| server.show(page))),
+        Err(error) => eprintln!("La grande fenêtre ne peut pas s’ouvrir : {error}"),
+    }
     options.trial.awake |= std::env::var_os("VULNAGOTCHI_AWAKE").is_some();
     if let Err(error) = pet::run(options, brain, health) {
         eprintln!("Le panda ne peut pas venir sur le bureau : {error}");
