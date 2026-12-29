@@ -1,0 +1,77 @@
+/* The guide, printed on A4. Same wood, same cream and amber as the program. */
+@page { size: 210mm 297mm; margin: 0; }
+:root {
+  color-scheme: dark;
+  --text: #f3efe2;
+  --soft: #cfccbb;
+  --muted: #a3a18e;
+  --line: rgb(243 239 226 / 14%);
+  --box: #20261a;
+  --amber: #f0a042;
+  --cream: #ecd9ae;
+  --coral: #ff8566;
+  --sans: Candara, Optima, "Trebuchet MS", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-variant-numeric: lining-nums tabular-nums !important; }
+html { background: #0e110b; scrollbar-width: none; }
+body { width: 794px; margin: 0 auto; color: var(--text); font: 400 16px/23px var(--sans); counter-reset: sheet; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+ol, ul { list-style: none; }
+a { color: inherit; }
+.sheet { position: relative; display: flex; flex-direction: column; gap: 20px; width: 794px; height: 1123px; padding: 60px 64px 0; overflow: hidden; background: linear-gradient(200deg, #1b2115, #10130c 46%); break-after: page; counter-increment: sheet; }
+.sheet:last-child { break-after: auto; }
+.sheet::before { position: absolute; bottom: 28px; left: 64px; color: var(--muted); font-size: 13px; line-height: 16px; content: "Vulnagotchi, guide d’utilisation"; }
+.sheet::after { position: absolute; right: 64px; bottom: 28px; color: var(--muted); font-size: 13px; line-height: 16px; content: counter(sheet); }
+h1 { font: 700 42px/46px var(--sans); letter-spacing: -0.01em; }
+h2 { margin-top: 8px; font: 700 22px/28px var(--sans); }
+h3 { font: 700 17px/24px var(--sans); }
+.lead { margin-top: -8px; color: var(--soft); font-size: 19px; line-height: 28px; text-wrap: pretty; }
+.soft, li p, dd, td + td { color: var(--soft); }
+strong { font-weight: 700; }
+sup { font-size: 0.7em; line-height: 0; }
+.sheet > img { display: block; width: 100%; border-radius: 14px; }
+.cut { object-fit: cover; object-position: top; }
+
+.cover { padding: 64px; background: linear-gradient(rgb(14 17 11 / 88%), rgb(14 17 11 / 52%) 42%, transparent 66%), url("../images/couverture.webp") center / cover; }
+.cover::before, .cover::after { content: none; }
+.cover .brand { display: flex; align-items: center; gap: 12px; font: 700 24px/32px var(--sans); }
+.cover .brand img { width: 40px; height: 40px; }
+.cover h1 { margin-top: 48px; font-size: 80px; line-height: 80px; }
+.cover .lead { width: 460px; margin-top: 4px; color: var(--text); font-size: 23px; line-height: 32px; }
+.cover .foot { position: absolute; right: 64px; bottom: 44px; left: 64px; display: flex; justify-content: space-between; text-shadow: 0 1px 6px #0e110b; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 32px; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.list { display: flex; flex-direction: column; gap: 14px; counter-reset: point; }
+.list li { position: relative; padding-left: 40px; counter-increment: point; }
+.list li::before { position: absolute; top: 1px; left: 0; color: var(--amber); font: 700 28px/28px var(--sans); content: counter(point); }
+.box { padding: 16px 20px; border-radius: 14px; background: var(--box); }
+.box p { color: var(--soft); }
+.box.careful { background: #3b1d15; }
+.box.careful p { color: #f5cfc3; }
+.contents { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+.contents a { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid var(--line); text-decoration: none; }
+.contents span { color: var(--muted); }
+table { width: 100%; border-collapse: collapse; }
+th { padding: 6px 16px 6px 0; color: var(--muted); font-size: 14px; font-weight: 400; text-align: left; }
+td { padding: 9px 16px 9px 0; border-top: 1px solid var(--line); vertical-align: top; }
+td:first-child { font-weight: 700; white-space: nowrap; }
+.faq { display: flex; flex-direction: column; gap: 14px; }
+.faq dt { font-weight: 700; }
+code { padding: 1px 6px; border-radius: 5px; background: #2b3223; font: inherit; white-space: nowrap; }
+kbd { padding: 1px 7px; border-radius: 5px; background: #333b29; font: inherit; }
+
+.card img { display: block; width: 100%; margin-bottom: 8px; border-radius: 12px; }
+.moods { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 20px; }
+.poses { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; padding: 20px; border-radius: 14px; background: var(--box); text-align: center; }
+.poses figure { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 8px; }
+.poses img { height: 108px; }
+.poses .walk { height: 78px; }
+.poses figcaption { color: var(--soft); font-size: 15px; line-height: 20px; }
+.beside { display: grid; grid-template-columns: 300px 1fr; gap: 28px; align-items: start; }
+.beside > img { width: 300px; }
+.rings { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 32px; }
+.rings li { display: flex; gap: 12px; }
+.rings svg { flex: none; width: 24px; height: 24px; }
+.say { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+.say li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.say small { display: block; color: var(--muted); font-size: 14px; line-height: 20px; }
