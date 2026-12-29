@@ -55,9 +55,9 @@ float shadow(vec3 p) {
   vec4 q = uShade * vec4(p, 1.);
   vec3 s = q.xyz / q.w * .5 + .5;
   if (any(lessThan(s, vec3(0.))) || any(greaterThan(s, vec3(1.)))) return 1.;
-  float sum = 0.; vec2 t = vec2(1.7 / 1024.);
-  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) sum += texture(uDepth, vec3(s.xy + vec2(x, y) * t, s.z - .004));
-  return sum / 9.;
+  float sum = 0.; vec2 t = vec2(1.2 / 1024.);
+  for (int x = -1; x <= 1; x += 2) for (int y = -1; y <= 1; y += 2) sum += texture(uDepth, vec3(s.xy + vec2(x, y) * t, s.z - .004));
+  return sum / 4.;
 }
 vec3 ambient(vec3 n) { return mix(uGround, uSky, .5 + .5 * n.y); }
 vec3 distance_(vec3 c, vec3 p) { return mix(uFog, c, exp(-max(0., length(p - uEye) - 6.) * uMist)); }
@@ -79,7 +79,8 @@ flat out float vKind;
 out float vTail;
 void main() {
   mat4 m = pull();
-  float t = float(gl_InstanceID) / (uLayers - 1.);
+  // The tips first: what they hide is then never painted.
+  float t = 1. - float(gl_InstanceID) / (uLayers - 1.);
   vPlace = strand(m, t, vAlong);
   vRest = aPoint; vNormal = mat3(m) * normal(); vPaint = aPaint;
   vLayer = t; vHair = aHair.w; vKind = aFinish.w; vTail = aFinish.z;
@@ -100,11 +101,14 @@ void main() {
   vec3 box = floor(q);
   vec3 dice = hash3(box);
   vec3 off = fract(q) - .5 - (dice - .5) * .5;
-  float tuft = noise(vRest * 17.);
-  float height = mix(.5, 1., dice.x) * mix(.72, 1.08, tuft);
-  float thick = .62 * sqrt(max(0., 1. - vLayer / height));
   float far = length(off.xy * .8 + off.z * .6);
   float edge = fwidth(far) + .02;
+  // Most points fall between two hairs, even if this hair were as tall as it can be.
+  float tall = mix(.5, 1., dice.x);
+  if (vLayer >= .02 && (vLayer > tall * 1.08 || far > .62 * sqrt(max(0., 1. - vLayer / (tall * 1.08))) + edge)) discard;
+  float tuft = noise(vRest * 17.);
+  float height = tall * mix(.72, 1.08, tuft);
+  float thick = .62 * sqrt(max(0., 1. - vLayer / height));
   float cover = vLayer < .02 ? 1. : smoothstep(thick + edge, thick - edge, far) * step(vLayer, height);
   cover *= mix(1., .82, vLayer);
   if (cover < .06) discard;
@@ -321,6 +325,33 @@ void main() {
 }`,
 };
 
+/** The hearts of a panda that is stroked. */
+export const HEART = {
+  vertex: `${HEAD}
+uniform mat4 uView;
+uniform float uHeight;
+uniform vec4 uHeart;
+out float vAge;
+void main() {
+  gl_Position = uView * vec4(uHeart.xyz, 1.);
+  vAge = uHeart.w;
+  gl_PointSize = uHeight * .42 * smoothstep(0., .18, vAge) / gl_Position.w;
+}`,
+  fragment: `${HEAD}
+in float vAge;
+out vec4 color;
+float two(vec2 v) { return dot(v, v); }
+void main() {
+  vec2 p = (gl_PointCoord * 2. - 1.) * vec2(1., -1.) * .75;
+  p.y += .55; p.x = abs(p.x);
+  float d = p.x + p.y > 1. ? sqrt(two(p - vec2(.25, .75))) - .3536 : sqrt(min(two(p - vec2(0., 1.)), two(p - .5 * max(p.x + p.y, 0.)))) * sign(p.x - p.y);
+  float e = fwidth(d);
+  float cover = smoothstep(e, -e, d) * smoothstep(1., .65, vAge);
+  if (cover < .01) discard;
+  color = vec4(mix(vec3(1.1, .16, .15), vec3(1.5, .5, .42), smoothstep(-.05, -.4, d) * step(.6, p.y)) * cover, cover);
+}`,
+};
+
 const SCREEN = `${HEAD}
 out vec2 vPlace;
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vPlace = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
@@ -378,7 +409,7 @@ void main() {
   c = mix(c, vec3(dot(c, vec3(.3, .6, .1))), uDull * .35);
   c *= uLight * (1. - .55 * pow(length(away * vec2(1.15, 1.)), 2.2));
   // The side where the words are stays calm and dark.
-  c *= 1. - uShadeLeft * .8 * smoothstep(.62, .05, vPlace.x);
+  c *= 1. - uShadeLeft * smoothstep(.62, .22, vPlace.x);
   color = vec4(pow(film(c * 1.05), vec3(1. / 2.2)) + (hash(gl_FragCoord.xy) - .5) / 160., 1.);
 }`,
 };

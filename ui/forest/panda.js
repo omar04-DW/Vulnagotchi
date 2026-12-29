@@ -42,6 +42,12 @@ const TURNED = 0.12;
 /** Where the tail rests: out from behind, then up beside the body, so that every ring is seen. */
 const TAILS = [curve([[0, 0.26, -0.4], [0.42, 0.17, -0.62], [0.92, 0.26, -0.6], [1.26, 0.66, -0.42], [1.34, 1.16, -0.28], [1.18, 1.64, -0.2], [1.12, 2.06, -0.14], [1.3, 2.38, -0.1]]), curve([[0, 0.7, -0.72], [0, 0.66, -1.1], [0, 0.5, -1.55], [0, 0.4, -2.0], [0, 0.46, -2.5], [0, 0.68, -2.95], [0, 0.98, -3.25]])];
 
+/** The middle of a light ring, sitting, and the bone that carries it. */
+export const ringPlace = (ring) => {
+  const t = 0.05 + (0.93 * (ring + 0.7)) / RINGS;
+  return { place: TAILS[0](t), bone: BONE.tail + Math.round(clamp(t * TAIL_BONES - 0.5, 0, TAIL_BONES - 1)) };
+};
+
 const headSize = (d) => {
   const m = mirror(d);
   const bump = (place, width) => Math.exp(-((away(m, normalize(place)) / width) ** 2));

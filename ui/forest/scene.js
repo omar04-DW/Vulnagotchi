@@ -1,8 +1,8 @@
 // The forest where the panda lives: what it feels, how it moves, and the weather, which
 // follows the protection of the computer.
 
-import { clamp, ease, identity, mix, smooth, turnY } from "./math.js";
-import { BONES, KIND, RINGS, between, panda, skeleton } from "./panda.js";
+import { apply, clamp, ease, grow, identity, mix, multiply, smooth, turnY } from "./math.js";
+import { BONE, BONES, KIND, RINGS, between, panda, ringPlace, skeleton } from "./panda.js";
 import { Renderer } from "./renderer.js";
 import { Sculpt, curve } from "./sculpt.js";
 
@@ -29,6 +29,7 @@ const POSES = {
   happy: { head: [-0.04, 0, 0.1], brow: 0.05, jaw: [0.12], armL: [0, 0, 0], armR: [0, 0, 0], shut: 0.02, droop: 0 },
   calm: { head: [0.02, 0, 0.05], jaw: [0], shut: 0.14, droop: 0.12 },
   sick: { head: [0.3, 0.05, 0.2], jaw: [0.05], chest: [0.16, 0, 0.03], earL: [0, 0, -0.45], earR: [0, 0, 0.45], brow: -0.3, shut: 0.5, droop: 0.84 },
+  petted: { head: [-0.1, 0.05, 0.16], jaw: [0.14], brow: 0.12, chest: [0, 0, 0.03], earL: [0, 0, -0.16], earR: [0, 0, 0.16], shut: 0.9, droop: 0 },
   // A frightened red panda stands up with both arms in the air to look bigger.
   scared: { hips: [0, 0, 0, 0, 0.1, 0], chest: [-0.12], head: [0.02, 0, 0], jaw: [0.34], armL: [-2.2, 0.15, 0.95], armR: [-2.2, -0.15, -0.95], handL: [-0.35, 0, 0.15], handR: [-0.35, 0, -0.15], earL: [0.1, 0, -0.2], earR: [0.1, 0, 0.2], brow: -0.12, shut: -0.12, droop: 0.05 },
   // On four legs, one front paw with the opposite back paw.
@@ -46,14 +47,16 @@ const SKIES = {
 };
 
 export class Forest {
-  constructor(canvas) {
+  constructor(canvas, renderer = new Renderer(canvas)) {
     this.canvas = canvas;
-    this.renderer = new Renderer(canvas);
+    this.renderer = renderer;
     const { software } = this.renderer;
-    const fineness = software ? 0.45 : 1;
+    const fineness = software ? 0.45 : 0.8;
     const body = panda(fineness);
     this.panda = { fur: this.renderer.upload(body.fur), solid: this.renderer.upload(body.hard) };
-    this.ground = { fur: this.renderer.upload(ground(fineness)) };
+    const floor = ground(fineness);
+    // Its triangles are laid the other way round: only the side that is seen is painted.
+    this.ground = { fur: this.renderer.upload({ ...floor, index: floor.index.slice().reverse() }) };
     this.still = software || matchMedia("(prefers-reduced-motion: reduce)").matches;
     const grains = new Float32Array(4 * 900);
     for (let index = 0; index < grains.length; index += 4) grains.set([(Math.random() - 0.5) * 9, Math.random() * 5 - 0.4, (Math.random() - 0.6) * 7, Math.random()], index);
@@ -68,6 +71,13 @@ export class Forest {
     this.gaze = [0, 0];
     this.turn = 0.12;
     this.scale = 1;
+    /** The ring that the camera looks at, the one under the mouse, and how much the panda is stroked. */
+    this.near = null;
+    this.hot = null;
+    this.petted = 0;
+    this.size = 1;
+    this.eye = null;
+    this.hearts = [];
     addEventListener("pointermove", (event) => { this.pointer = [(event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2]; });
   }
 
@@ -77,16 +87,36 @@ export class Forest {
     this.lit = [...this.rings];
   }
 
-  frame(dt) {
+  /** What is at this place of the screen: a ring, "panda", or nothing. From 0 to 1, from the top left. */
+  at(x, y) {
+    if (!this.places) return null;
+    const [width, height] = this.renderer.size;
+    const far = this.places.rings.map(({ x: a, y: b }) => Math.hypot((a - x) * width, (b - y) * height));
+    const ring = far.indexOf(Math.min(...far));
+    if (far[ring] < height * 0.03 * (this.near === null ? 1 : 1.8)) return ring;
+    const { head, belly } = this.places;
+    return Math.hypot((head.x - x) * width, (head.y - y) * height) < head.size * height || Math.hypot((belly.x - x) * width, (belly.y - y) * height) < belly.size * height ? "panda" : null;
+  }
+
+  /** One stroke of the mouse. */
+  pet(amount) {
+    this.petted = Math.min(1.8, this.petted + amount);
+    if (this.petted > 0.5 && this.hearts.length < 14 && Math.random() < 0.12) this.hearts.push({ x: (Math.random() - 0.5) * 1.1, y: 2.1 + Math.random() * 0.2, z: 0.5, age: 0, sway: Math.random() * 6 });
+  }
+
+  /** @param view { shift, light, shadeLeft, dive }: `dive` goes from 0 to 1 when the camera enters the head */
+  frame(dt, { shift = 0, light = 1, shadeLeft = 0, dive = 0 } = {}) {
     const { time, renderer } = this;
     const width = Math.round(this.canvas.clientWidth * this.scale);
     const height = Math.round(this.canvas.clientHeight * this.scale);
     if (!width || !height) return;
     renderer.resize(width, height);
     const blend = 1 - Math.exp(-3.2 * dt);
-    this.pose = between(this.pose, POSES[this.mood], blend);
+    this.petted = Math.max(0, this.petted - dt * 0.7);
+    const happy = this.petted > 0.45 && this.mood !== "asleep";
+    this.pose = between(this.pose, POSES[happy ? "petted" : this.mood], blend);
     this.sky = between(this.sky, SKIES[this.mood] ?? SKIES.happy, 1 - Math.exp(-1.4 * dt));
-    this.lit = this.lit.map((value, index) => ease(value, this.rings[index], 4, dt));
+    this.lit = this.lit.map((value, index) => ease(value, this.rings[index] * (index === this.hot ? 1.7 : 1) + (index === this.hot ? 0.25 : 0), 7, dt));
     this.gaze = this.gaze.map((value, axis) => ease(value, this.pointer[axis], 5, dt));
 
     const { pose, sky } = this;
@@ -127,14 +157,36 @@ export class Forest {
     const beat = Math.max(0, wave(time, this.mood === "scared" ? 9 : 4.2)) ** 6;
     const narrow = clamp((1.25 - width / height) / 0.6);
     const drift = [0.05 * wave(time, 0.23), 0.03 * wave(time, 0.31)];
+    const bones = skeleton(body, stance);
+    const model = multiply(turnY(this.turn), grow(this.size));
+    const world = (bone, place) => apply(multiply(model, [...bones.subarray(bone * 16, bone * 16 + 16)]), place).slice(0, 3);
+    const rings = Array.from({ length: RINGS }, (_, index) => { const { place, bone } = ringPlace(index); return world(bone, place); });
+
+    // Three places for the camera: before the panda, close to a ring, or on its way into the head.
+    const forehead = world(BONE.head, [0, 1.86, 0.55]);
+    const ring = this.near === null ? null : rings[this.near];
+    const from = ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, 6.9 + narrow * 2.6];
+    const to = ring ? ring : [0.25, 1.2 + (this.lift ?? 0), 0];
+    this.eye = this.eye ? this.eye.map((value, axis) => ease(value, from[axis], 3, dt)) : from;
+    this.aim = this.aim ? this.aim.map((value, axis) => ease(value, to[axis], 3.4, dt)) : to;
+    const t = dive * dive * (3 - 2 * dive);
+    const eye = [this.eye[0] + drift[0] + look[0] * 0.12, this.eye[1] + drift[1] + look[1] * 0.06, this.eye[2]].map((value, axis) => mix(value, forehead[axis] + (axis === 2 ? 0.45 : 0), t));
+    const target = this.aim.map((value, axis) => mix(value, forehead[axis], smooth(0, 0.5, dive)));
+
+    for (const heart of this.hearts) heart.age += dt;
+    this.hearts = this.hearts.filter(({ age }) => age < 1.7);
+    // More layers when the camera is close enough to see between the hairs.
+    renderer.layers = renderer.software ? 12 : Math.round(20 + 5 * clamp(Math.max(dive * 2, (6.2 - eye[2]) / 2.4)));
     renderer.draw(
-      [{ ...this.panda, stance, bones: skeleton(body, stance), model: turnY(this.turn) }, { ...this.ground, bones: this.rest ??= ident(), model: identity() }],
+      [{ ...this.panda, stance, bones, model }, { ...this.ground, thick: 0.4, bones: this.rest ??= ident(), model: identity() }],
       {
-        eye: [0.25 + drift[0] + look[0] * 0.12, 1.75 + drift[1] + look[1] * 0.06, 6.9 + narrow * 2.6], target: [0.25, 1.2 + (this.lift ?? 0), 0], angle: 0.56, shift: this.shift ?? 0,
-        sun: [3.4, 5.6, -3.4], sunTarget: [0.3, 0.9, 0], time, grains: this.grains, rain: sky.rain, light: this.light ?? 1, shadeLeft: this.shadeLeft ?? 0,
-        values: { uSunColor: sky.sun, uSky: sky.sky, uGround: sky.ground, uFog: sky.fog, uMist: 0.1, uGlow: sky.glow, uWind: sky.wind * (0.7 + 0.5 * wave(time, 0.4)), uDull: sky.dull, uWet: sky.rain * 0.75, uRings: new Float32Array(this.lit), uBeat: beat, uGaze: look },
+        eye, target, angle: 0.56, shift: shift * (1 - t),
+        sun: [3.4, 5.6, -3.4], sunTarget: [0.3, 0.9, 0], time, grains: this.grains, rain: sky.rain, light, shadeLeft, hearts: this.hearts,
+        values: { uSunColor: sky.sun, uSky: sky.sky, uGround: sky.ground, uFog: sky.fog, uMist: 0.1, uGlow: sky.glow, uWind: sky.wind * (0.7 + 0.5 * wave(time, 0.4)), uDull: sky.dull * (1 - 0.6 * Math.min(1, this.petted)), uWet: sky.rain * 0.75, uRings: new Float32Array(this.lit), uBeat: beat, uGaze: look },
       },
     );
+    const screen = (place) => { const [x, y, , w] = apply(renderer.view, place); return { x: x / w * 0.5 + 0.5, y: 0.5 - y / w * 0.5, size: 1.75 / w }; };
+    this.places = { rings: rings.map(screen), head: screen(world(BONE.head, [0, 1.62, 0.1])), belly: screen(world(BONE.chest, [0, 0.6, 0.2])) };
   }
 }
 

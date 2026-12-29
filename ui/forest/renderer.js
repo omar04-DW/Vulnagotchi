@@ -2,12 +2,12 @@
 // its layers of fur, the halo of what shines, then the film.
 
 import { lookAt, multiply, orthographic, perspective } from "./math.js";
-import { BACKGROUND, DEVELOP, FUR, GRAIN, SHADOW, SHRINK, SOLID, WIDEN } from "./shaders.js";
+import { BACKGROUND, DEVELOP, FUR, GRAIN, HEART, SHADOW, SHRINK, SOLID, WIDEN } from "./shaders.js";
 
 const SHADOW_SIZE = 1024;
 const STEPS = 5;
 
-function compile(gl, { vertex, fragment }) {
+export function compile(gl, { vertex, fragment }) {
   const program = gl.createProgram();
   for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
     const shader = gl.createShader(type);
@@ -45,6 +45,7 @@ export class Renderer {
     this.solid = compile(gl, SOLID);
     this.background = compile(gl, BACKGROUND);
     this.grain = compile(gl, GRAIN);
+    this.heart = compile(gl, HEART);
     /** How many layers of fur. */
     this.layers = this.software ? 12 : 30;
     this.shrink = compile(gl, SHRINK);
@@ -140,6 +141,8 @@ export class Renderer {
       if (typeof value === "number") gl.uniform1f(place, value);
       else if (name === "uBones") gl.uniformMatrix4fv(place, false, value);
       else if (name === "uRings") gl.uniform1fv(place, value);
+      else if (name === "uLamps") gl.uniform4fv(place, value);
+      else if (name === "uTints") gl.uniform3fv(place, value);
       else gl[{ 2: "uniform2fv", 3: "uniform3fv", 4: "uniform4fv" }[value.length] ?? "uniformMatrix4fv"](place, ...(value.length === 16 ? [false, value] : [value]));
     }
   }
@@ -170,9 +173,10 @@ export class Renderer {
       this.use(step, more);
       for (const actor of actors) {
         if (!actor[name]) continue;
-        this.use(step, { uBones: actor.bones, uModel: actor.model, uStance: actor.stance ?? 0 });
+        const count = layers > 1 ? Math.round(layers * (actor.thick ?? 1)) : 1;
+        this.use(step, { uBones: actor.bones, uModel: actor.model, uStance: actor.stance ?? 0, uLayers: count });
         gl.bindVertexArray(actor[name].body);
-        gl.drawElementsInstanced(gl.TRIANGLES, actor[name].count, gl.UNSIGNED_INT, 0, layers);
+        gl.drawElementsInstanced(gl.TRIANGLES, actor[name].count, gl.UNSIGNED_INT, 0, count);
       }
     };
 
@@ -184,33 +188,54 @@ export class Renderer {
     gl.clear(gl.DEPTH_BUFFER_BIT);
     for (const name of ["fur", "solid"]) each(this.shadow, name, { ...shared, uView: shade });
 
+    this.film(() => {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.depth);
+      each(this.solid, "solid", { ...shared, uView: view });
+      // The edge of each hair covers a part of the pixel only.
+      gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.enable(gl.CULL_FACE);
+      each(this.fur, "fur", { ...shared, uView: view }, this.layers);
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.disable(gl.CULL_FACE);
+
+      gl.bindVertexArray(this.empty);
+      gl.depthFunc(gl.LEQUAL);
+      this.use(this.background, { ...shared, uBack: invert(view) });
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.depthMask(false);
+      for (const [amount, tint, falls] of [[1 - rain, [1.5, 1.05, 0.5], 0], [rain, [0.5, 0.6, 0.7], 1]]) {
+        if (amount < 0.02) continue;
+        this.use(this.grain, { uView: view, uHeight: height, uTime: shot.time, uRain: falls, uTint: tint, uAmount: amount });
+        gl.bindVertexArray(grains.body);
+        gl.drawArrays(gl.POINTS, 0, falls ? grains.count : Math.round(grains.count * 0.16));
+      }
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindVertexArray(this.empty);
+      for (const { x, y, z, age, sway } of shot.hearts ?? []) {
+        this.use(this.heart, { uView: view, uHeight: height, uHeart: [x + 0.1 * Math.sin(age * 4 + sway), y + age * 0.5, z, age / 1.7] });
+        gl.drawArrays(gl.POINTS, 0, 1);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }, { ...values, time: shot.time, light: shot.light, shadeLeft: shot.shadeLeft });
+    this.view = view;
+  }
+
+  /** Lets `paint` draw in high range, then develops the picture: the halo, the lens, the film. */
+  film(paint, { time, light = 1, shadeLeft = 0, ...values }) {
+    const { gl, size: [width, height] } = this;
+    if (gl.isContextLost()) return;
+    gl.enable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.depthMask(true);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.smooth);
     gl.viewport(0, 0, width, height);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.depth);
-    each(this.solid, "solid", { ...shared, uView: view });
-    // The edge of each hair covers a part of the pixel only.
-    gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    each(this.fur, "fur", { ...shared, uView: view }, this.layers);
-    gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-
-    gl.bindVertexArray(this.empty);
-    gl.depthFunc(gl.LEQUAL);
-    this.use(this.background, { ...shared, uBack: invert(view) });
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    gl.depthMask(false);
-    for (const [amount, tint, falls] of [[1 - rain, [1.5, 1.05, 0.5], 0], [rain, [0.5, 0.6, 0.7], 1]]) {
-      if (amount < 0.02) continue;
-      this.use(this.grain, { uView: view, uHeight: height, uTime: shot.time, uRain: falls, uTint: tint, uAmount: amount });
-      gl.bindVertexArray(grains.body);
-      gl.drawArrays(gl.POINTS, 0, falls ? grains.count : Math.round(grains.count * 0.16));
-    }
-    gl.depthMask(true);
-    gl.disable(gl.BLEND);
+    paint();
     gl.disable(gl.DEPTH_TEST);
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.smooth);
@@ -228,12 +253,11 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.steps[0].texture);
     gl.useProgram(this.develop.program);
     gl.uniform1i(this.develop.places.uHalo, 1);
-    this.screen(this.develop, null, this.scene.texture, { ...values, uTime: shot.time % 7, uLight: shot.light ?? 1, uShadeLeft: shot.shadeLeft ?? 0 });
-    this.view = view;
+    this.screen(this.develop, null, this.scene.texture, { uDull: 0, ...values, uTime: time % 7, uLight: light, uShadeLeft: shadeLeft });
   }
 }
 
-function invert(m) {
+export function invert(m) {
   const out = new Array(16);
   const s = [m[0] * m[5] - m[1] * m[4], m[0] * m[6] - m[2] * m[4], m[0] * m[7] - m[3] * m[4], m[1] * m[6] - m[2] * m[5], m[1] * m[7] - m[3] * m[5], m[2] * m[7] - m[3] * m[6]];
   const c = [m[8] * m[13] - m[9] * m[12], m[8] * m[14] - m[10] * m[12], m[8] * m[15] - m[11] * m[12], m[9] * m[14] - m[10] * m[13], m[9] * m[15] - m[11] * m[13], m[10] * m[15] - m[11] * m[14]];
