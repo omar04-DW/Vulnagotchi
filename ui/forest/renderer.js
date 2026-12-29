@@ -58,6 +58,8 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.lampFrame);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.depth, 0);
     this.size = [0, 0];
+    /** The part of the width where the words are. */
+    this.words = 0.4;
     this.spare = [];
   }
 
@@ -253,7 +255,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.steps[0].texture);
     gl.useProgram(this.develop.program);
     gl.uniform1i(this.develop.places.uHalo, 1);
-    this.screen(this.develop, null, this.scene.texture, { uDull: 0, ...values, uTime: time % 7, uLight: light, uShadeLeft: shadeLeft });
+    this.screen(this.develop, null, this.scene.texture, { uDull: 0, ...values, uTime: time % 7, uLight: light, uShadeLeft: shadeLeft, uWords: this.words });
   }
 }
 

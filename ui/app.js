@@ -8,6 +8,8 @@ import { near } from "./words.js";
 
 const PAGES = { "": forest, anneau: oneRing, cerveau: brain };
 const [top, page, labels] = ["top", "page", "labels"].map((id) => document.getElementById(id));
+/** Where the column of words ends, in a wide window. */
+const WORDS = 512;
 /** What the person has chosen but not sent yet. */
 const memory = {};
 let [state, world, shown, gone, frightened] = [null, null, null, null, 0];
@@ -60,9 +62,12 @@ function stage(name, id) {
   const { health, tasks, now } = state;
   const narrow = innerWidth < 900;
   const { forest: wood } = world;
-  Object.assign(world, { shift: narrow ? 0 : name === "anneau" ? 0.42 : 0.36, shade: narrow ? 0 : name === "" ? 0.72 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
+  Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" ? 0.72 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
   world.settled = 0;
+  world.renderer.words = WORDS / innerWidth;
   wood.lift = narrow ? -1.1 : 0;
+  // The camera steps back until the whole panda fits beside the words.
+  wood.away = narrow ? null : Math.max(1, (0.77 * innerHeight) / (innerWidth - WORDS - 12));
   wood.near = name === "anneau" && health.rings[id - 1] ? id - 1 : null;
   if (name !== "") wood.hot = wood.near;
   const most = worst(health.checks);

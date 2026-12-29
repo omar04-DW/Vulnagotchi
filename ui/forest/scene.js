@@ -165,7 +165,7 @@ export class Forest {
     // Three places for the camera: before the panda, close to a ring, or on its way into the head.
     const forehead = world(BONE.head, [0, 1.86, 0.55]);
     const ring = this.near === null ? null : rings[this.near];
-    const from = ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, 6.9 + narrow * 2.6];
+    const from = ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, this.away ? 6.9 * this.away : 6.9 + narrow * 2.6];
     const to = ring ? ring : [0.25, 1.2 + (this.lift ?? 0), 0];
     this.eye = this.eye ? this.eye.map((value, axis) => ease(value, from[axis], 3, dt)) : from;
     this.aim = this.aim ? this.aim.map((value, axis) => ease(value, to[axis], 3.4, dt)) : to;
@@ -182,7 +182,7 @@ export class Forest {
       {
         eye, target, angle: 0.56, shift: shift * (1 - t),
         sun: [3.4, 5.6, -3.4], sunTarget: [0.3, 0.9, 0], time, grains: this.grains, rain: sky.rain, light, shadeLeft, hearts: this.hearts,
-        values: { uSunColor: sky.sun, uSky: sky.sky, uGround: sky.ground, uFog: sky.fog, uMist: 0.1, uGlow: sky.glow, uWind: sky.wind * (0.7 + 0.5 * wave(time, 0.4)), uDull: sky.dull * (1 - 0.6 * Math.min(1, this.petted)), uWet: sky.rain * 0.75, uRings: new Float32Array(this.lit), uBeat: beat, uGaze: look },
+        values: { uSunColor: sky.sun, uSky: sky.sky, uGround: sky.ground, uFog: sky.fog, uMist: 0.1 * Math.min(1, 6.9 / eye[2]) ** 2, uGlow: sky.glow, uWind: sky.wind * (0.7 + 0.5 * wave(time, 0.4)), uDull: sky.dull * (1 - 0.6 * Math.min(1, this.petted)), uWet: sky.rain * 0.75, uRings: new Float32Array(this.lit), uBeat: beat, uGaze: look },
       },
     );
     const screen = (place) => { const [x, y, , w] = apply(renderer.view, place); return { x: x / w * 0.5 + 0.5, y: 0.5 - y / w * 0.5, size: 1.75 / w }; };

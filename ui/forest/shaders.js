@@ -397,7 +397,7 @@ export const DEVELOP = {
   vertex: SCREEN,
   fragment: `${HEAD}
 uniform sampler2D uPicture, uHalo;
-uniform float uTime, uDull, uLight, uShadeLeft;
+uniform float uTime, uDull, uLight, uShadeLeft, uWords;
 in vec2 vPlace;
 out vec4 color;
 vec3 film(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
@@ -409,7 +409,7 @@ void main() {
   c = mix(c, vec3(dot(c, vec3(.3, .6, .1))), uDull * .35);
   c *= uLight * (1. - .55 * pow(length(away * vec2(1.15, 1.)), 2.2));
   // The side where the words are stays calm and dark.
-  c *= 1. - uShadeLeft * smoothstep(.62, .22, vPlace.x);
+  c *= 1. - uShadeLeft * smoothstep(uWords * 1.35 + .08, uWords * .55, vPlace.x);
   color = vec4(pow(film(c * 1.05), vec3(1. / 2.2)) + (hash(gl_FragCoord.xy) - .5) / 160., 1.);
 }`,
 };

@@ -21,7 +21,7 @@
 
 /* Every `font` would bring back figures that go up and down like letters. */
 *, *::before, *::after { box-sizing: border-box; font-variant-numeric: lining-nums tabular-nums !important; }
-html { background: var(--page); scrollbar-color: #3a4032 transparent; scrollbar-gutter: stable; }
+html { background: var(--page); scrollbar-color: #3a4032 transparent; }
 html.hand { cursor: pointer; }
 body { min-height: 100vh; margin: 0; color: var(--text); font: 400 17px/24px var(--sans); }
 h1, h2, p, ul, ol { margin: 0; padding: 0; }
