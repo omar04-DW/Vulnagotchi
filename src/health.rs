@@ -1,0 +1,173 @@
+//! How the panda feels: what it saw, what it is asked to imagine, and the diary of its life.
+
+use crate::{brain::Moment, checks::{self, Check, State}, json::Json, map, store, win};
+use std::{path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+
+/// Something that has just changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct News { pub id: &'static str, pub title: &'static str, pub seen: String, pub page: &'static str, pub better: bool, pub serious: bool }
+
+#[derive(Default)]
+struct Inside {
+    real: Vec<Check>,
+    /// "What if": these protections are imagined switched off. Nothing changes on the computer.
+    pretend: Vec<String>,
+    news: Vec<News>,
+    life: Life,
+    version: u64,
+}
+
+#[derive(Default)]
+struct Life { born: Moment, days: Vec<i64>, diary: Vec<(Moment, String, bool)> }
+
+#[derive(Clone)]
+pub struct Health { inside: Arc<Mutex<Inside>>, path: PathBuf }
+
+/// How long it takes to become an adult, in days without danger.
+const GROWN: f32 = 30.;
+
+impl Health {
+    pub fn open(path: PathBuf, now: Moment) -> Self {
+        let json = std::fs::read_to_string(&path).ok().and_then(|text| Json::parse(&text)).unwrap_or_default();
+        let born = json.get("born").number() as i64;
+        let life = Life {
+            born: if born > 0 { born } else { now },
+            days: json.get("days").list().iter().map(|day| day.number() as i64).collect(),
+            diary: json.get("diary").list().iter().map(|line| (line.get("at").number() as i64, line.get("text").text().to_string(), line.get("better").truth())).collect(),
+        };
+        let out = Self { inside: Arc::new(Mutex::new(Inside { life, ..Default::default() })), path };
+        if born <= 0 { out.write(now, "Je suis né sur cet ordinateur", true); }
+        out
+    }
+
+    fn inside(&self) -> MutexGuard<'_, Inside> { self.inside.lock().unwrap_or_else(|broken| broken.into_inner()) }
+
+    pub fn write(&self, now: Moment, text: &str, better: bool) {
+        let mut inside = self.inside();
+        inside.life.diary.push((now, text.into(), better));
+        // A diary of a thousand lines is already several years.
+        let extra = inside.life.diary.len().saturating_sub(1000);
+        inside.life.diary.drain(..extra);
+        self.save(&inside.life);
+        inside.version += 1;
+    }
+
+    fn save(&self, life: &Life) {
+        let diary: Vec<Json> = life.diary.iter().map(|(at, text, better)| map! { "at": *at, "text": text.as_str(), "better": *better }).collect();
+        // A full disk must not kill the panda: it will write again at the next change.
+        let _ = store::save(&self.path, &map! { "born": life.born, "days": life.days.clone(), "diary": diary }.to_string());
+    }
+
+    /// Takes a new look into account, and notes what changed since the one before.
+    pub fn learn(&self, checks: Vec<Check>, now: Moment) {
+        let mut lines = vec![];
+        {
+            let mut inside = self.inside();
+            let first = inside.real.is_empty();
+            for check in &checks {
+                let Some(before) = inside.real.iter().find(|other| other.id == check.id).map(|other| other.state) else { continue };
+                // Advice comes and goes with the programs that are open: it is not an event.
+                let (was, is) = (before >= State::Weak, check.state >= State::Weak);
+                if was == is && !(is && check.state != before) { continue; }
+                let better = check.state < before;
+                lines.push((format!("{} : {}", check.title, lower(&check.seen)), better));
+                inside.news.push(News { id: check.id, title: check.title, seen: check.seen.clone(), page: check.page, better, serious: check.state == State::Bad });
+            }
+            let changed = inside.real != checks;
+            inside.real = checks;
+            if changed { inside.version += 1; }
+            let today = now.div_euclid(1440);
+            // A day counts when the panda saw no danger in it.
+            if !inside.real.iter().any(|check| check.state == State::Bad) && !inside.life.days.contains(&today) {
+                inside.life.days.push(today);
+                self.save(&inside.life);
+            }
+            if first { inside.news.clear(); }
+        }
+        for (line, better) in lines { self.write(now, &line, better); }
+    }
+
+    /// Imagines these protections switched off, or stops imagining with an empty list.
+    pub fn pretend(&self, ids: Vec<String>) {
+        let mut inside = self.inside();
+        inside.pretend = ids;
+        inside.version += 1;
+    }
+
+    pub fn pretending(&self) -> bool { !self.inside().pretend.is_empty() }
+    pub fn version(&self) -> u64 { self.inside().version }
+    pub fn news(&self) -> Option<News> { let mut inside = self.inside(); if inside.news.is_empty() { None } else { Some(inside.news.remove(0)) } }
+
+    /// What it feels: the truth, plus what it is asked to imagine.
+    pub fn checks(&self) -> Vec<Check> {
+        let inside = self.inside();
+        inside.real.iter().map(|check| if inside.pretend.iter().any(|id| id == check.id) { Check { state: State::Bad, seen: "Imaginé éteint".into(), ..check.clone() } } else { check.clone() }).collect()
+    }
+
+    /// From 0, a baby, to 1, an adult.
+    pub fn growth(&self) -> f32 { ((self.inside().life.days.len() as f32 - 1.) / GROWN).clamp(0., 1.) }
+
+    pub fn json(&self) -> Json {
+        let (real, pretend) = { let inside = self.inside(); (inside.real.iter().map(Check::json).collect::<Vec<_>>(), inside.pretend.clone()) };
+        let growth = self.growth() as f64;
+        let inside = self.inside();
+        map! {
+            "checks": real, "pretend": pretend, "growth": growth, "born": inside.life.born, "days": inside.life.days.len(),
+            "rings": checks::RINGS.iter().map(|(name, about)| map! { "name": *name, "about": *about }).collect::<Vec<_>>(),
+            "diary": inside.life.diary.iter().rev().take(200).map(|(at, text, better)| map! { "at": *at, "text": text.as_str(), "better": *better }).collect::<Vec<_>>(),
+        }
+    }
+
+    /// Looks for ever: at once when Windows says that something changed, and every two minutes.
+    pub fn watch(&self) {
+        let health = self.clone();
+        std::thread::spawn(move || {
+            win::prepare_objects();
+            let watcher = win::Watcher::new(&checks::WATCHED);
+            loop {
+                health.learn(checks::look(&checks::Windows), win::clock());
+                match &watcher {
+                    // Settings often change by several at once: a short pause gathers them.
+                    Ok(watcher) => if watcher.wait(120_000) { std::thread::sleep(Duration::from_millis(400)); },
+                    Err(_) => std::thread::sleep(Duration::from_secs(20)),
+                }
+            }
+        });
+    }
+}
+
+fn lower(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_lowercase().collect::<String>() + letters.as_str()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_notices_what_changes_and_remembers_it() {
+        let folder = std::env::temp_dir().join(format!("vulnagotchi-vie-{}", std::process::id()));
+        let path = folder.join("vie.json");
+        let check = |state, seen: &str| vec![Check { id: "feu-public", ring: 0, title: "Pare-feu", state, seen: seen.into(), why: "", how: "", page: "x" }];
+        let health = Health::open(path.clone(), 1440 * 100);
+        health.learn(check(State::Good, "Allumé"), 1440 * 100);
+        assert_eq!((health.news(), health.growth()), (None, 0.));
+        health.learn(check(State::Bad, "Éteint"), 1440 * 101);
+        let news = health.news().unwrap();
+        assert_eq!((news.better, news.serious, news.seen.as_str()), (false, true, "Éteint"));
+        health.learn(check(State::Bad, "Éteint"), 1440 * 101 + 5);
+        assert_eq!(health.news(), None);
+        health.learn(check(State::Good, "Allumé"), 1440 * 131);
+        assert!(health.news().unwrap().better);
+        // The day of danger does not make it grow.
+        assert!((health.growth() - 1. / GROWN).abs() < 0.001);
+        health.pretend(vec!["feu-public".into()]);
+        assert_eq!((health.checks()[0].state, health.pretending()), (State::Bad, true));
+        // What is imagined is never written down.
+        let again = Health::open(path, 1440 * 140);
+        let lines: Vec<String> = again.inside().life.diary.iter().map(|(_, text, _)| text.clone()).collect();
+        assert_eq!(lines, ["Je suis né sur cet ordinateur", "Pare-feu : éteint", "Pare-feu : allumé"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}
