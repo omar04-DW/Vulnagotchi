@@ -218,7 +218,7 @@ import("./world.js").then(({ World }) => {
   world = new World(document.getElementById("world"));
   world.after = float;
   window.world = world;
-  if (route().name === "cerveau") world.open().then(() => { world.where = 1; });
+  if (route().name === "cerveau") world.open().then(() => { if (world.brain) world.where = 1; });
   document.body.dataset.world = "on";
   render();
   // The head is ready before the first trip.

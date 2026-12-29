@@ -37,12 +37,13 @@ export class World {
     requestAnimationFrame(turn);
   }
 
-  /** The head is built when it is needed, or when nothing else is happening. */
+  /** The head is built when it is needed, or when nothing else is happening. If the program does not
+      answer, the forest stays, and the head is asked again next time. */
   async open() {
     this.opening ??= import("./brain/scene.js").then(({ Brain }) => {
       this.brain = new Brain(this.renderer);
       this.tell?.(this.brain);
-    });
+    }).catch((error) => { this.opening = null; console.warn(error.message); });
     return this.opening;
   }
 
@@ -50,8 +51,10 @@ export class World {
   wake() { this.left = 3; }
 
   async go(place) {
+    this.wanted = place;
     if (place === "brain") await this.open();
-    this.goal = place === "brain" ? 1 : 0;
+    // Another page may have been chosen while the head was built.
+    this.goal = this.wanted === "brain" && this.brain ? 1 : 0;
     if (this.still) this.where = this.goal;
     this.wake();
   }
