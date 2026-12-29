@@ -122,7 +122,23 @@ def main():
             user32.PostMessageW(body, 0x205, 0, 0)
             until(lambda: windows(panda.pid).get(talk) == menu, 5, "no menu over what it says")
             time.sleep(0.3)
-            click(talk, 62, 204)
+            click(talk, 150, 163)
+            until(lambda: windows(panda.pid).get(talk, menu) != menu, 5, "no settings")
+            time.sleep(0.3)
+            tall = windows(panda.pid)[body]
+            click(talk, 75, 141)
+            until(lambda: windows(panda.pid)[body] < tall, 5, "it does not become smaller")
+            assert json.loads((Path(home) / "vie.json").read_text("utf-8"))["size"] == 98
+            print("ok   it becomes smaller, and remembers it")
+            time.sleep(0.3)
+            click(talk, 232, 181)
+            until(lambda: body not in windows(panda.pid), 5, "it does not hide")
+            # The other button of the mouse, on the icon near the clock.
+            user32.PostMessageW(body, 0x8001, 1, 0x205)
+            until(lambda: windows(panda.pid).get(talk) == menu and body in windows(panda.pid), 5, "the icon does not call it")
+            print("ok   it hides, and comes back when the icon calls it")
+            time.sleep(0.3)
+            click(talk, 228, 163)
             assert panda.wait(5) == 0
             print("ok   it leaves when asked")
         finally:
