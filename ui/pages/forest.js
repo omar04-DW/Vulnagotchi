@@ -28,16 +28,16 @@ function feeling({ checks }) {
   return ["Je me sens bien ici", `J’ai regardé ${checks.length} réglages de ton PC et rien ne m’inquiète`];
 }
 
-function growth({ growth: grown, days }) {
+function growth({ growth: grown, days }, memory, refresh) {
   const left = Math.round(30 * (1 - grown));
   const age = grown >= 1 ? "Adulte" : grown > 0.45 ? "Jeune panda" : "Bébé panda";
   return h("div", { class: "growth" },
     h("p", null, h("strong", null, age), h("span", { class: "muted" }, `${days} jour${days > 1 ? "s" : ""} sans danger`)),
     h("progress", { max: 1, value: Math.max(0.03, grown), "aria-label": "Croissance" }),
-    h("p", { class: "muted" }, grown >= 1 ? "Il a fini de grandir" : `Encore ${left} jour${left > 1 ? "s" : ""} sans danger pour devenir adulte`));
+    h("p", { class: "muted" }, h("span", null, grown >= 1 ? "Il a fini de grandir" : `Encore ${left} jour${left > 1 ? "s" : ""} sans danger pour devenir adulte`), grown < 1 && h("button", { class: "bare", onclick: () => { memory.adult = !memory.adult; refresh(); } }, memory.adult ? "Le revoir petit" : "Le voir adulte")));
 }
 
-export function forest({ state: { health }, hover }) {
+export function forest({ state: { health }, hover, memory, refresh }) {
   const [title, text] = feeling(health);
   return h("section", { class: "column", key: "forest" },
     h("h1", null, title), h("p", { class: "lead" }, text),
@@ -46,7 +46,7 @@ export function forest({ state: { health }, hover }) {
       const state = worst(checks);
       return h("li", { key: index }, h("a", { class: state, href: `#/anneau/${index + 1}`, onpointerenter: () => hover(index), onpointerleave: () => hover(null), onfocus: () => hover(index), onblur: () => hover(null) }, ring(state), h("span", { class: "grow" }, name), h("span", { class: "state" }, short(checks))));
     })),
-    health.checks.length > 0 && growth(health));
+    health.checks.length > 0 && growth(health, memory, refresh));
 }
 
 const DAY = 1440;

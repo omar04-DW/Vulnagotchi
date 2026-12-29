@@ -87,7 +87,7 @@ nav a[aria-current] { border-color: var(--amber); color: var(--text); }
 .rings a:hover { background: rgb(243 239 226 / 8%); }
 
 .growth { display: grid; gap: 8px; margin-top: 8px; padding-top: 20px; border-top: 1px solid var(--line); }
-.growth p:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.growth p { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
 progress { width: 100%; height: 4px; border: 0; border-radius: 2px; background: rgb(243 239 226 / 14%); appearance: none; }
 progress::-webkit-progress-bar { border-radius: 2px; background: rgb(243 239 226 / 14%); }
 progress::-webkit-progress-value { border-radius: 2px; background: var(--cream); }
@@ -103,7 +103,7 @@ summary::-webkit-details-marker { display: none; }
 .why h3 { margin-top: 12px; color: var(--text); font: 700 16px/24px var(--sans); }
 .why h3:first-child { margin-top: 0; }
 .why .actions { margin-top: 16px; }
-.why .bare { padding-inline: 0; }
+.why .bare, .growth .bare { padding-inline: 0; }
 .steps { display: grid; gap: 8px; counter-reset: step; }
 .steps li { position: relative; padding-left: 32px; counter-increment: step; }
 .steps li::before { position: absolute; left: 0; width: 20px; color: var(--amber); font-weight: 700; content: counter(step); }

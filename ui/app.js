@@ -100,7 +100,9 @@ function stage(name, id) {
   const most = worst(health.checks);
   wood.mood = !health.checks.length ? "calm" : most === "danger" ? (performance.now() < frightened ? "scared" : "sick") : most === "faible" ? "calm" : "happy";
   wood.rings = health.rings.map((_, index) => ({ danger: 0, faible: 0.42 })[worst(health.checks.filter((check) => check.ring === index))] ?? 1);
-  wood.size = 0.92 + 0.12 * health.growth;
+  // Only to see: the growth itself takes days.
+  if (name !== "") memory.adult = false;
+  wood.growth = memory.adult ? 1 : health.growth;
   world.tell = (head) => {
     head.show(waiting(state.tasks).map((task) => ({ id: task.id, look: look(task, state.now), text: task.text, due: task.due })));
     const lines = JSON.stringify(state.health.diary);

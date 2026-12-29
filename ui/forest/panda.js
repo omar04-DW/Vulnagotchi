@@ -253,7 +253,8 @@ const PARENT = { chest: "hips", head: "chest", earL: "head", earR: "head", armL:
  * @param pose { hips: [x, y, z angles, then a move], …, tail: [[x, y, z]…], breath }
  * @param stance 0 sitting, 1 standing on four legs, or anything between
  */
-export function skeleton(pose, stance = 0) {
+/** `growth` goes from 0, a baby with a big head and a short tail, to 1, an adult. */
+export function skeleton(pose, stance = 0, growth = 0) {
   const PIVOT = between(PIVOTS[0], PIVOTS[1], stance);
   const out = new Float32Array(BONES * 16);
   const done = {};
@@ -261,7 +262,7 @@ export function skeleton(pose, stance = 0) {
   const joint = (parent, pivot, [x = 0, y = 0, z = 0, dx = 0, dy = 0, dz = 0] = [], size = 1) =>
     chain(parent, move(pivot[0] + dx, pivot[1] + dy, pivot[2] + dz), turnY(y), turnX(x), turnZ(z), ...(size === 1 ? [] : [grow(size)]), move(-pivot[0], -pivot[1], -pivot[2]));
   for (const name of ["hips", "chest", "head", "earL", "earR", "armL", "handL", "armR", "handR", "legL", "legR", "eyeL", "eyeR", "jaw"]) {
-    done[name] = joint(done[PARENT[name]] ?? identity(), PIVOT[name], pose[name], name === "chest" ? 1 + (pose.breath ?? 0) : 1);
+    done[name] = joint(done[PARENT[name]] ?? identity(), PIVOT[name], pose[name], name === "chest" ? 1 + (pose.breath ?? 0) : name === "head" ? mix(1.03, 0.84, growth) : 1);
     set(BONE[name], done[name]);
   }
   // An eyelid slides in the socket: it turns the way the eye looks out, not the way the head does.
@@ -271,7 +272,7 @@ export function skeleton(pose, stance = 0) {
   }
   let parent = done.hips;
   for (let index = 0; index < TAIL_BONES; index++) {
-    parent = joint(parent, PIVOT.tail[index], pose.tail?.[index]);
+    parent = joint(parent, PIVOT.tail[index], pose.tail?.[index], index ? 1 : mix(0.92, 1.1, growth));
     set(BONE.tail + index, parent);
   }
   return out;

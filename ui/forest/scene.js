@@ -79,7 +79,9 @@ export class Forest {
     this.near = null;
     this.hot = null;
     this.petted = 0;
-    this.size = 1;
+    /** From 0, a baby, to 1, an adult. `age` follows it slowly. */
+    this.growth = 0;
+    this.age = null;
     this.eye = null;
     this.hearts = [];
     /** An attack to play around the panda, the time left to talk, and how scared it still is. */
@@ -131,6 +133,8 @@ export class Forest {
     this.lit = this.lit.map((value, index) => ease(value, this.rings[index] * (index === this.hot ? 1.7 : 1) + (index === this.hot ? 0.25 : 0), 7, dt));
     this.gaze = this.gaze.map((value, axis) => ease(value, this.pointer[axis], 5, dt));
 
+    this.age = this.age === null ? this.growth : ease(this.age, this.growth, 2.4, dt);
+
     const { pose, sky } = this;
     const asleep = this.mood === "asleep";
     const shake = this.mood === "scared" ? 0.012 : 0;
@@ -170,8 +174,8 @@ export class Forest {
     const beat = Math.max(0, wave(time, this.mood === "scared" ? 9 : 4.2)) ** 6;
     const narrow = clamp((1.25 - width / height) / 0.6);
     const drift = [0.05 * wave(time, 0.23), 0.03 * wave(time, 0.31)];
-    const bones = skeleton(body, stance);
-    const model = multiply(turnY(this.turn), grow(this.size));
+    const bones = skeleton(body, stance, this.age);
+    const model = multiply(turnY(this.turn), grow(mix(0.9, 1.1, this.age)));
     const world = (bone, place) => apply(multiply(model, [...bones.subarray(bone * 16, bone * 16 + 16)]), place).slice(0, 3);
     const rings = Array.from({ length: RINGS }, (_, index) => { const { place, bone } = ringPlace(index); return world(bone, place); });
 
@@ -179,7 +183,7 @@ export class Forest {
     const forehead = world(BONE.head, [0, 1.86, 0.55]);
     const ring = this.near === null ? null : rings[this.near];
     const siege = this.attack && !ring;
-    const from = siege ? [0.28, 1.9, this.wide ?? 10.2] : ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, this.away ? 6.9 * this.away : 6.9 + narrow * 2.6];
+    const from = siege ? [0.28, 1.9, this.wide ?? 10.2] : ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, this.away ? Math.max(8.8, 8 * this.away) : 8.2 + narrow * 2.6];
     const to = siege ? [0.28, 1.35 + (this.lift ? -0.15 * (this.wide ?? 10.2) : 0), 0] : ring ? ring : [0.25, 1.2 + (this.lift ?? 0), 0];
     this.eye = this.eye ? this.eye.map((value, axis) => ease(value, from[axis], 3, dt)) : from;
     this.aim = this.aim ? this.aim.map((value, axis) => ease(value, to[axis], 3.4, dt)) : to;
