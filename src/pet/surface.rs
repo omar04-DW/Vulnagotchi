@@ -49,6 +49,7 @@ extern "system" {
     fn OpenClipboard(window: Raw) -> i32;
     fn GetClipboardData(format: u32) -> Raw;
     fn CloseClipboard() -> i32;
+    fn RegisterWindowMessageW(name: *const u16) -> u32;
 }
 #[link(name = "gdi32")]
 extern "system" {
@@ -71,17 +72,24 @@ fn wide(text: &str) -> Vec<u16> { text.encode_utf16().chain([0]).collect() }
 
 /// What the person does with one of the windows. Places are counted from its top left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Press([i32; 2]), Release, Double([i32; 2]), Right, Move([i32; 2]), Letter(u16), Key(u32), Wheel(i32) }
+pub enum Event { /** The icon near the clock: true for the right button. */ Icon(bool), /** The taskbar has just started again. */ Taskbar, Press([i32; 2]), Release, Double([i32; 2]), Right, Move([i32; 2]), Letter(u16), Key(u32), Wheel(i32) }
 
 thread_local! {
     static EVENTS: RefCell<Vec<(usize, Event)>> = const { RefCell::new(vec![]) };
     /// The window where the person is writing.
     static WRITING: Cell<usize> = const { Cell::new(0) };
+    // SAFETY: the name ends with a zero.
+    static TASKBAR: u32 = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
 }
+
+/// The message that Windows sends for the icon near the clock.
+pub const TRAY: u32 = 0x8001;
 
 extern "system" fn receive(window: Raw, message: u32, wparam: usize, lparam: isize) -> isize {
     let place = [lparam as i16 as i32, (lparam >> 16) as i16 as i32];
     let event = match message {
+        TRAY => match lparam as u32 & 0xFFFF { 0x202 => Event::Icon(false), 0x205 => Event::Icon(true), _ => return 0 },
+        _ if message >= 0xC000 && message == TASKBAR.with(|name| *name) => Event::Taskbar,
         // SAFETY: the window is ours, and this is its thread.
         0x201 => { unsafe { SetCapture(window) }; Event::Press(place) }
         0x202 => { unsafe { ReleaseCapture() }; Event::Release }
@@ -263,10 +271,15 @@ impl Surface {
         if self.has_keyboard() && !before.is_null() { unsafe { SetForegroundWindow(before) }; }
     }
 
-    pub fn events(&self) -> Vec<Event> {
+    pub fn events(&self) -> Vec<Event> { self.take(|event| !matches!(event, Event::Icon(_) | Event::Taskbar)) }
+
+    /// What happens near the clock is also heard when the panda is hidden.
+    pub fn calls(&self) -> Vec<Event> { self.take(|event| matches!(event, Event::Icon(_) | Event::Taskbar)) }
+
+    fn take(&self, wanted: impl Fn(&Event) -> bool) -> Vec<Event> {
         let mine = self.window as usize;
         EVENTS.with_borrow_mut(|events| {
-            let (own, others): (Vec<_>, Vec<_>) = events.drain(..).partition(|(window, _)| *window == mine);
+            let (own, others): (Vec<_>, Vec<_>) = events.drain(..).partition(|(window, event)| *window == mine && wanted(event));
             *events = others;
             own.into_iter().map(|(_, event)| event).collect()
         })

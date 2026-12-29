@@ -8,6 +8,7 @@ mod motion;
 mod paint;
 mod sparks;
 mod surface;
+mod tray;
 mod window;
 mod world;
 

@@ -1,6 +1,6 @@
 //! The life of the panda on the desktop: what it wants, what it feels, and what it says.
 
-use super::{body::{mix, smooth, Mood, Pose, RINGS}, bubble::{Bubble, Form, Words, Zone}, draft::{Draft, Part}, gl::Raw, motion::{self, Mover, Place, Spot, Step}, paint::{Painter, View, SPAN}, sparks::{Sign, Sparks}, surface::{self, Event, Surface}, world};
+use super::{body::{mix, smooth, Mood, Pose, RINGS}, bubble::{Bubble, Form, Words, Zone}, draft::{Draft, Part}, gl::Raw, motion::{self, Mover, Place, Spot, Step}, paint::{Painter, View, SPAN}, sparks::{Sign, Sparks}, surface::{self, Event, Surface}, tray::{Face, Tray}, world};
 use crate::{brain::{self, Brain, Change, Moment, Task}, advice, checks::{self, Check, State}, health::{Health, News}, sound, win};
 use std::{cell::Cell, f32::consts::FRAC_PI_2, io, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
@@ -29,17 +29,18 @@ pub struct Trial {
 #[derive(Clone)]
 pub enum Act { Be(Mood), Climb, Down, Type(String), Touch(Zone), Menu }
 
+#[derive(Default)]
 pub struct Options {
-    /// Height of the panda, in points of a normal screen.
-    pub size: f32,
+    /// Rung when the program is started a second time.
+    pub bell: Option<win::Bell>,
     pub trial: Trial,
     /// Opens the big window at one of its pages.
     pub window: Option<Box<dyn Fn(&str)>>,
 }
 
-impl Default for Options {
-    fn default() -> Self { Self { size: 165., trial: Trial::default(), window: None } }
-}
+/// The heights that can be chosen, in points of a normal screen. A baby is a little under, an adult a little over.
+const SIZES: [f32; 6] = [76., 98., 122., 146., 172., 200.];
+const USUAL: usize = 2;
 
 /// A small random generator: the panda needs whims, not secrets.
 struct Dice(u32);
@@ -53,7 +54,7 @@ impl Dice {
 }
 
 /// What the panda is talking about.
-enum Talk { Say(String, String, f32), Remind(Task), Warn(News), /** Something to repair, until this time. */ Worry(Check, f32), Ask(Draft), Menu, Tasks }
+enum Talk { Say(String, String, f32), Remind(Task), Warn(News), /** Something to repair, until this time. */ Worry(Check, f32), Ask(Draft), Menu, Settings, Tasks }
 
 /// 2 and 3: a film or a game fills the screen. 4: a presentation.
 fn screen_state() -> i32 {
@@ -82,10 +83,15 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
     // SAFETY: no argument.
     let zoom = unsafe { GetDpiForSystem() } as f32 / 96.;
     let mut bubble = Bubble::new(zoom)?;
-    // A baby is smaller. It takes its new size when it wakes up.
-    let unit = options.size * zoom / 2.35 * mix(0.8, 1.1, health.growth());
-    let side = (unit * SPAN) as i32 & !1;
-    body.resize([side, side])?;
+    // The place of its height in the list, then the length of one unit of its body on the screen.
+    let mut size = SIZES.iter().position(|size| *size >= health.size()).filter(|_| health.size() > 0.).unwrap_or(USUAL);
+    let length = |size: usize, growth: f32| SIZES[size] * zoom / 2.35 * mix(0.84, 1.08, growth);
+    let mut growth = health.growth();
+    let mut unit = length(size, growth);
+    let mut side = 0;
+    let (mut tray, mut told) = (Tray::new(body.window), u64::MAX);
+    // The person sent it away: only the icon stays.
+    let mut hiding = false;
     let icons = world::watch_icons(zoom);
 
     let trial = options.trial;
@@ -128,11 +134,37 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         if now != checked {
             checked = now;
             waiting.extend(brain.lock().unwrap().ring(now));
+            growth = health.growth();
+            told = u64::MAX;
         }
+        if told != health.version() {
+            told = health.version();
+            let (face, tip) = match health.troubles() {
+                [0, 0] => (Face::Well, "je me sens bien".into()),
+                [0, weak] => (Face::Worried, format!("{weak} chose{} à réparer", if weak > 1 { "s" } else { "" })),
+                [bad, _] => (Face::Afraid, format!("{bad} danger{}", if bad > 1 { "s" } else { "" })),
+            };
+            tray.show(face, &format!("Vulnagotchi : {tip}"));
+        }
+        let wanted = length(size, growth);
+        if side == 0 || (wanted - unit).abs() > 0.2 {
+            // A hop hides the change of size.
+            if side > 0 { hop_speed = 4.; }
+            (unit, mover.unit) = (wanted, wanted);
+            side = (unit * SPAN) as i32 & !1;
+            body.resize([side, side])?;
+        }
+        let mut called = false;
+        let mut forest = options.bell.as_ref().is_some_and(win::Bell::rang);
+        for event in body.calls() { match event { Event::Icon(true) => called = true, Event::Icon(false) => forest = true, _ => { tray.again(); told = u64::MAX; } } }
+        if forest { if let Some(window) = &options.window { window(""); } }
+        hiding &= !(called || forest);
         let state = if trial.play.is_empty() { screen_state() } else { 0 };
         let reminding = matches!(talk, Some(Talk::Remind(_))) || !waiting.is_empty();
+        // Sent away, it still comes to say that something is dangerous, and goes back afterwards.
+        let gone = hiding && !reminding && !matches!(talk, Some(Talk::Warn(_))) && !health.alarm();
         // During a film or a game it leaves, and only comes back for a reminder. Never in a presentation.
-        if state == 4 || (matches!(state, 2 | 3) && !reminding) {
+        if state == 4 || (matches!(state, 2 | 3) && !reminding) || gone {
             body.hide();
             bubble.hide();
             std::thread::sleep(Duration::from_millis(200));
@@ -142,7 +174,7 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         let point = surface::cursor();
         let moved = (point[0] - mouse[0]).abs() + (point[1] - mouse[1]).abs();
         mouse = point;
-        let (mut touched, mut double, mut menu, mut poke) = (false, false, false, false);
+        let (mut touched, mut double, mut menu, mut poke) = (false, false, called, false);
         for event in body.events() {
             match event {
                 Event::Press(_) => { pressed = true; press_place = point; }
@@ -241,6 +273,14 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 if news.better { react(Mood::Eating, 6.); talk = Some(Talk::Say("Merci".into(), format!("{} : {}", news.title, news.seen), time + 5.)); } else { talk = Some(Talk::Warn(news)); }
             }
         }
+        if talk.is_none() {
+            if let Some(age) = health.grew(now) {
+                react(Mood::Joy, 3.);
+                hop_speed = 5.;
+                for _ in 0..8 { sparks.add(Sign::Star, [0., 2.], || dice.roll()); }
+                talk = Some(Talk::Say("J’ai grandi".into(), format!("Je suis {age}, grâce à toi"), time + 8.));
+            }
+        }
         // It reminds of what is left to repair: a few times a day, one thing at a time, never to an empty chair.
         if talk.is_none() && mood != Mood::Asleep && time > speak && trial.play.is_empty() {
             speak = time + 60.;
@@ -304,12 +344,22 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                     None => { react(Mood::Joy, 1.5); say("Je me sens bien", "Rien à réparer chez toi") }
                 },
                 Some(4) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
-                Some(5) => {
+                Some(5) => following = Some(Some(Talk::Settings)),
+                Some(6) => break,
+                Some(_) => following = Some(None),
+                None => {}
+            },
+            Some(Talk::Settings) => match button {
+                Some(index @ (0 | 1)) => {
+                    size = if index == 0 { size.saturating_sub(1) } else { (size + 1).min(SIZES.len() - 1) };
+                    health.resize(SIZES[size]);
+                }
+                Some(2) => {
                     let wanted = !win::comes_with_windows();
                     following = match win::come_with_windows(wanted) { Ok(()) if wanted => say("D’accord", "Je viendrai chaque fois que tu allumes le PC"), Ok(()) => say("D’accord", "Je ne viendrai que si tu m’appelles"), Err(_) => say("Windows a refusé", "Rien n’a changé") };
                 }
-                Some(6) => break,
-                Some(_) => following = Some(None),
+                Some(3) => { hiding = true; following = Some(None); }
+                Some(_) => following = Some(Some(Talk::Menu)),
                 None => {}
             },
             Some(Talk::Ask(draft)) => {
@@ -437,7 +487,7 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         // On four legs its tail is long: the body slides to stay in the middle.
         let shift = if climbing { 0.5 } else { 0.95 } * turned.sin() * alive.stance;
         let on_ground = matches!(mover.place, Place::On(_)) && !held;
-        painter.draw([side, side], &View { pose: &alive, mood: shown, time, turned, look, rings, shift, roll, squash: squash + (mover.crouch * 0.6).min(0.2), shade: if on_ground { 1. - (hop * 1.5).min(0.8) } else { 0. }, bamboo: shown == Mood::Eating, dull, glow: if worst == State::Bad { [1.2, 0.12, 0.06] } else { [1., 0.55, 0.16] }, layers: 14 }, body.pixels())?;
+        painter.draw([side, side], &View { pose: &alive, mood: shown, time, turned, look, rings, shift, roll, squash: squash + (mover.crouch * 0.6).min(0.2), shade: if on_ground { 1. - (hop * 1.5).min(0.8) } else { 0. }, bamboo: shown == Mood::Eating, dull, glow: if worst == State::Bad { [1.2, 0.12, 0.06] } else { [1., 0.55, 0.16] }, layers: 14, growth }, body.pixels())?;
         sparks.draw(body.pixels(), [side, side], unit);
         // The slide of the body is taken back here, so that its feet stay where they are.
         let (s, c) = roll.sin_cos();
@@ -454,7 +504,8 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
                 let time = format!("{} min{}", advice.minutes, if advice.restart { ", avec un redémarrage" } else { "" });
                 Words { title: advice.say.into(), detail: format!("{} : {}\nPour réparer : {time}", check.title, check.seen), buttons: vec!["Explique-moi", "Réparer", "Demain", "Fermer"], ..Default::default() }
             }
-            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Ma forêt", "Comment tu vas ?", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
+            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Ma forêt", "Comment tu vas ?", "Dormir", "Réglages", "Partir", "Rien"], ..Default::default() },
+            Talk::Settings => Words { title: "Comment tu me veux ?".into(), detail: format!("Ma taille : {} sur {}\nCaché, je reste près de l’horloge et je reviens pour tes rappels", size + 1, SIZES.len()), buttons: vec!["Plus petit", "Plus grand", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Te cacher", "Retour"], ..Default::default() },
             Talk::Tasks => Words { title: "Dans ma tête".into(), detail: list(&brain.lock().unwrap(), now), buttons: vec!["Retenir une tâche", "Voir mon cerveau", "Fermer"], ..Default::default() },
             Talk::Ask(draft) => {
                 let detail = if !draft.problem.is_empty() { draft.problem.clone() } else { match draft.due() { None => "Choisis une heure pour que je te le rappelle".into(), Some(due) if due <= now => "Cette heure est déjà passée".into(), Some(due) => format!("Rappel {}", brain::say(due, now)) } };
@@ -465,7 +516,7 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         if let Some(words) = &words {
             bubble.opacity = mix(bubble.opacity, 1., ease(12.));
             let caret = time % 1. < 0.55 && (bubble.surface.has_keyboard() || !trial.play.is_empty());
-            bubble.show(words, [mover.x, mover.y - unit * 2.42 + 6. * zoom * (1. - bubble.opacity)], mover.y + 4. * zoom, ground, caret)?;
+            bubble.show(words, [mover.x, mover.y - unit * mix(2.46, 2.26, growth) + 6. * zoom * (1. - bubble.opacity)], mover.y + 4. * zoom, ground, caret)?;
             // Once it is on the screen, it takes the keyboard. Windows can refuse at first, so it insists for a second.
             if asking && trial.play.is_empty() && writing_for < 1. { writing_for += dt; bubble.surface.take_keyboard(); if bubble.surface.has_keyboard() { writing_for = 1.; } }
         } else if bubble.surface.shown() { bubble.hide(); }
