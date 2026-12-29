@@ -169,10 +169,11 @@ impl Object {
     pub fn new(class: &Guid, interface: &Guid) -> Option<Self> {
         let mut out = null_mut();
         // SAFETY: both identifiers have sixteen bytes. 5: inside this program, or in another one of this computer.
-        (unsafe { CoCreateInstance(class, null_mut(), 5, interface, &mut out) } >= 0 && !out.is_null()).then_some(Self(out))
+        if unsafe { CoCreateInstance(class, null_mut(), 5, interface, &mut out) } < 0 { return None; }
+        Self::given(out)
     }
-    /// Takes an object that Windows has just given.
-    pub fn given(raw: Raw) -> Option<Self> { (!raw.is_null()).then_some(Self(raw)) }
+    /// Takes an object that Windows has just given. Nothing is built around a null one: giving it back would crash.
+    pub fn given(raw: Raw) -> Option<Self> { if raw.is_null() { None } else { Some(Self(raw)) } }
     pub fn raw(&self) -> Raw { self.0 }
     /// The same object, seen another way.
     pub fn like(&self, interface: &Guid) -> Option<Self> {
@@ -478,6 +479,14 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_object_that_windows_does_not_have_is_only_missing() {
+        prepare_objects();
+        assert!(Object::given(null_mut()).is_none());
+        // Nobody registers this class.
+        assert!(Object::new(&guid("00000000-0000-0000-0000-0000000000AB"), &guid("00000000-0000-0000-C000-000000000046")).is_none());
+    }
 
     #[test]
     fn a_second_panda_only_rings_the_bell() {
