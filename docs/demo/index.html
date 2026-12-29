@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0e110b">
+  <title>Vulnagotchi</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+  <link rel="stylesheet" href="demo.css">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Essaie Vulnagotchi dans ton navigateur, avec un ordinateur inventé.">
+</head>
+<body>
+  <a class="skip" href="#page">Aller au contenu</a>
+  <canvas id="world" aria-hidden="true"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <header id="top"></header>
+  <main id="page" tabindex="-1"></main>
+  <aside id="bubble" aria-label="Le panda te parle"></aside>
+  <div id="news" role="status" aria-live="polite"></div>
+  <p class="demo">Démonstration : cet ordinateur est inventé. <a href="https://github.com/omar04-DW/Vulnagotchi">Le vrai programme</a></p>
+</body>
+</html>
