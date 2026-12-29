@@ -35,7 +35,7 @@ vec3 strand(mat4 m, float t, out vec3 along) {
 }
 `;
 
-const NOISE = `
+export const NOISE = `
 float hash1(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
 vec3 hash3(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
 float noise(vec3 p) {

@@ -143,7 +143,7 @@ export class Renderer {
       if (typeof value === "number") gl.uniform1f(place, value);
       else if (name === "uBones") gl.uniformMatrix4fv(place, false, value);
       else if (name === "uRings") gl.uniform1fv(place, value);
-      else if (name === "uLamps") gl.uniform4fv(place, value);
+      else if (name === "uLamps" || name === "uWalls") gl.uniform4fv(place, value);
       else if (name === "uTints") gl.uniform3fv(place, value);
       else gl[{ 2: "uniform2fv", 3: "uniform3fv", 4: "uniform4fv" }[value.length] ?? "uniformMatrix4fv"](place, ...(value.length === 16 ? [false, value] : [value]));
     }
@@ -215,6 +215,7 @@ export class Renderer {
         gl.bindVertexArray(grains.body);
         gl.drawArrays(gl.POINTS, 0, falls ? grains.count : Math.round(grains.count * 0.16));
       }
+      shot.over?.(view, eye, height);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.bindVertexArray(this.empty);
       for (const { x, y, z, age, sway } of shot.hearts ?? []) {

@@ -2,6 +2,7 @@
 // follows the protection of the computer.
 
 import { apply, clamp, ease, grow, identity, mix, multiply, smooth, turnY } from "./math.js";
+import { Siege } from "./siege.js";
 import { BONE, BONES, KIND, RINGS, between, panda, ringPlace, skeleton } from "./panda.js";
 import { Renderer } from "./renderer.js";
 import { Sculpt, curve } from "./sculpt.js";
@@ -46,6 +47,9 @@ const SKIES = {
   asleep: { sun: [0.24, 0.33, 0.55], sky: [0.2, 0.26, 0.4], ground: [0.04, 0.06, 0.07], fog: [0.045, 0.065, 0.095], glow: [0.9, 0.5, 0.18], rain: 0, wind: 0.02, dull: 0.1 },
 };
 
+/** How long it talks once a sentence has begun. */
+const mouth = (time) => Math.max(0, wave(time, 13) * 0.6 + wave(time, 8.3) * 0.5) * 0.3;
+
 export class Forest {
   constructor(canvas, renderer = new Renderer(canvas)) {
     this.canvas = canvas;
@@ -78,6 +82,11 @@ export class Forest {
     this.size = 1;
     this.eye = null;
     this.hearts = [];
+    /** An attack to play around the panda, the time left to talk, and how scared it still is. */
+    this.attack = null;
+    this.siege = new Siege(this.renderer);
+    this.talking = 0;
+    this.fright = 0;
     addEventListener("pointermove", (event) => { this.pointer = [(event.clientX / innerWidth) * 2 - 1, 1 - (event.clientY / innerHeight) * 2]; });
   }
 
@@ -113,8 +122,11 @@ export class Forest {
     renderer.resize(width, height);
     const blend = 1 - Math.exp(-3.2 * dt);
     this.petted = Math.max(0, this.petted - dt * 0.7);
+    this.siege.update(this.attack, dt);
+    this.fright = this.siege.struck ? 1.4 : Math.max(0, this.fright - dt);
+    this.talking = Math.max(0, this.talking - dt);
     const happy = this.petted > 0.45 && this.mood !== "asleep";
-    this.pose = between(this.pose, POSES[happy ? "petted" : this.mood], blend);
+    this.pose = between(this.pose, POSES[this.fright ? "scared" : happy ? "petted" : this.mood], this.fright ? 1 - Math.exp(-9 * dt) : blend);
     this.sky = between(this.sky, SKIES[this.mood] ?? SKIES.happy, 1 - Math.exp(-1.4 * dt));
     this.lit = this.lit.map((value, index) => ease(value, this.rings[index] * (index === this.hot ? 1.7 : 1) + (index === this.hot ? 0.25 : 0), 7, dt));
     this.gaze = this.gaze.map((value, axis) => ease(value, this.pointer[axis], 5, dt));
@@ -134,6 +146,7 @@ export class Forest {
     const step = (shift) => { const a = time * 7 + shift; return [0.42 * Math.sin(a) * stance, 0, 0, 0, 0.09 * Math.max(0, Math.cos(a)) * stance]; };
     const body = {
       ...pose,
+      jaw: plus(pose.jaw, [this.talking > 0 ? mouth(time) : 0]),
       breath: 0.012 + 0.012 * breath,
       hips: plus(pose.hips, [0, 0.05 * wave(time, 7) * stance, 0.012 * wave(time, 0.9), shake * wave(time, 47), 0.02 * wave(time, 14) * stance, 0]),
       chest: plus(pose.chest, [0.01 * breath, 0.03 * look[0], 0.015 * wave(time, 0.9)]),
@@ -165,8 +178,9 @@ export class Forest {
     // Three places for the camera: before the panda, close to a ring, or on its way into the head.
     const forehead = world(BONE.head, [0, 1.86, 0.55]);
     const ring = this.near === null ? null : rings[this.near];
-    const from = ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, this.away ? 6.9 * this.away : 6.9 + narrow * 2.6];
-    const to = ring ? ring : [0.25, 1.2 + (this.lift ?? 0), 0];
+    const siege = this.attack && !ring;
+    const from = siege ? [0.28, 1.9, this.wide ?? 10.2] : ring ? [ring[0] + mix(1.5, 0.4, smooth(0, 5, this.near)), ring[1] + 0.35, ring[2] + 3.1 + narrow] : [0.25, 1.75, this.away ? 6.9 * this.away : 6.9 + narrow * 2.6];
+    const to = siege ? [0.28, 1.35 + (this.lift ? -0.15 * (this.wide ?? 10.2) : 0), 0] : ring ? ring : [0.25, 1.2 + (this.lift ?? 0), 0];
     this.eye = this.eye ? this.eye.map((value, axis) => ease(value, from[axis], 3, dt)) : from;
     this.aim = this.aim ? this.aim.map((value, axis) => ease(value, to[axis], 3.4, dt)) : to;
     const t = dive * dive * (3 - 2 * dive);
@@ -175,18 +189,21 @@ export class Forest {
 
     for (const heart of this.hearts) heart.age += dt;
     this.hearts = this.hearts.filter(({ age }) => age < 1.7);
+    // Seen from far away, the ground still goes beyond the picture.
+    const wide = Math.max(1, eye[2] / 13);
     // More layers when the camera is close enough to see between the hairs.
     renderer.layers = renderer.software ? 12 : Math.round(20 + 5 * clamp(Math.max(dive * 2, (6.2 - eye[2]) / 2.4)));
     renderer.draw(
-      [{ ...this.panda, stance, bones, model }, { ...this.ground, thick: 0.4, bones: this.rest ??= ident(), model: identity() }],
+      [{ ...this.panda, stance, bones, model }, { ...this.ground, thick: 0.4, bones: this.rest ??= ident(), model: grow(wide, 1, wide) }],
       {
         eye, target, angle: 0.56, shift: shift * (1 - t),
         sun: [3.4, 5.6, -3.4], sunTarget: [0.3, 0.9, 0], time, grains: this.grains, rain: sky.rain, light, shadeLeft, hearts: this.hearts,
+        over: (view, eye, high) => this.siege.draw(view, eye, high, time, shadeLeft ? renderer.words : -1),
         values: { uSunColor: sky.sun, uSky: sky.sky, uGround: sky.ground, uFog: sky.fog, uMist: 0.1 * Math.min(1, 6.9 / eye[2]) ** 2, uGlow: sky.glow, uWind: sky.wind * (0.7 + 0.5 * wave(time, 0.4)), uDull: sky.dull * (1 - 0.6 * Math.min(1, this.petted)), uWet: sky.rain * 0.75, uRings: new Float32Array(this.lit), uBeat: beat, uGaze: look },
       },
     );
     const screen = (place) => { const [x, y, , w] = apply(renderer.view, place); return { x: x / w * 0.5 + 0.5, y: 0.5 - y / w * 0.5, size: 1.75 / w }; };
-    this.places = { rings: rings.map(screen), head: screen(world(BONE.head, [0, 1.62, 0.1])), belly: screen(world(BONE.chest, [0, 0.6, 0.2])) };
+    this.places = { rings: rings.map(screen), head: screen(world(BONE.head, [0, 1.62, 0.1])), belly: screen(world(BONE.chest, [0, 0.6, 0.2])), top: screen(world(BONE.head, [0, 2.42, 0])), feet: screen(world(0, [0, -0.12, 0.7])) };
   }
 }
 
