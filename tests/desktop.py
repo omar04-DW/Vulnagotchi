@@ -61,6 +61,9 @@ def until(ask, seconds, what):
 def main():
     with tempfile.TemporaryDirectory(prefix="vulnagotchi-bureau-") as home:
         memory = Path(home) / "cerveau.json"
+        # It keeps its worries for itself, so that the only bubble is the one of the task.
+        now = calendar.timegm(time.localtime()) // 60
+        (Path(home) / "vie.json").write_text(json.dumps({"born": now, "days": [], "diary": [], "quiet": [], "rest": now + 60}), "utf-8")
         panda = subprocess.Popen([PROGRAM], env={**os.environ, "VULNAGOTCHI_HOME": home})
         try:
             zoom = user32.GetDpiForSystem() / 96
@@ -112,7 +115,14 @@ def main():
             user32.PostMessageW(body, 0x205, 0, 0)
             until(bubble, 5, "no second menu")
             time.sleep(0.3)
-            click(talk, 220, 163)
+            menu = windows(panda.pid)[talk]
+            click(talk, 187, 124)
+            until(lambda: windows(panda.pid).get(talk, menu) != menu, 5, "it does not say how it feels")
+            print("ok   it says how it feels when asked")
+            user32.PostMessageW(body, 0x205, 0, 0)
+            until(lambda: windows(panda.pid).get(talk) == menu, 5, "no menu over what it says")
+            time.sleep(0.3)
+            click(talk, 62, 204)
             assert panda.wait(5) == 0
             print("ok   it leaves when asked")
         finally:

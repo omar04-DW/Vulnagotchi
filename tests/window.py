@@ -128,9 +128,96 @@ def the_world_follows_the_pages(page, panda):
     assert seen()[0] == 0
 
 
+def truth(page):
+    """What the program itself says, whatever the page shows."""
+    return json.loads(page.evaluate("fetch('/api/state', { headers: { 'X-Panda': sessionStorage.getItem('cle') } }).then((answer) => answer.text())"))
+
+
+def pretend_pc(page, wrong):
+    """The page receives the state of an imaginary computer, where only these checks are wrong."""
+    page.locator(".rings").wait_for()
+    state = truth(page)
+    for check in state["health"]["checks"]:
+        check["state"] = wrong.get(check["id"], "bon")
+    state["health"]["repairs"] = [{"id": name, "helps": 1, "stops": 0} for name in wrong]
+    page.route("**/api/stream", lambda route: route.fulfill(status=200, content_type="text/event-stream", body=f"data: {json.dumps(state)}\n\n"))
+    page.reload()
+
+
+def the_panda_reminds_what_to_repair(page, panda):
+    pretend_pc(page, {"usb": "conseil", "disque": "faible", "feu-public": "danger"})
+    says = page.locator(".says")
+    # The danger first, then the rest. An advice is not a worry.
+    says.get_by_text("Dehors, la porte de ton PC est grande ouverte").wait_for()
+    says.get_by_text("1 sur 2").wait_for()
+    says.get_by_role("button", name="Et ensuite ?").click()
+    says.get_by_text("Si on me vole, on peut lire tout mon carnet").wait_for()
+    says.get_by_role("link", name="Explique-moi").click()
+    page.get_by_role("heading", name="Disque chiffré", level=1).wait_for()
+    opened = page.locator(".checks details[open]")
+    assert opened.count() == 1
+    for title in ("À quoi ça sert", "Ce qu’un pirate ferait", "Comment réparer", "Ce qui change pour toi", "Ce que ça arrête"):
+        opened.get_by_role("heading", name=title).wait_for()
+    assert opened.locator(".steps li").count() == 4
+
+
+def it_stops_speaking_of_what_is_not_wanted(page, panda):
+    page.locator(".rings").wait_for()
+    assert truth(page)["health"]["quiet"] == []
+    page.evaluate("fetch('/api/hush', { method: 'POST', headers: { 'X-Panda': sessionStorage.getItem('cle') }, body: JSON.stringify({ id: 'usb', quiet: true }) })")
+    page.wait_for_timeout(300)
+    assert truth(page)["health"]["quiet"] == ["usb"]
+    assert json.loads((panda.memory.parent / "vie.json").read_text("utf-8"))["quiet"] == ["usb"]
+
+
+def every_attack_is_told_step_by_step(page, panda):
+    go(page, "attaques", re.compile("jusqu’à moi"))
+    attacks = page.locator(".column > .rows > li")
+    assert attacks.count() == 12
+    page.get_by_role("link", name="Le PC volé").click()
+    page.get_by_role("heading", name="Le PC volé", level=1).wait_for()
+    assert page.locator(".road > li").count() == 2
+    page.get_by_role("link", name="Toutes les attaques").click()
+    attacks.first.wait_for()
+
+
+def imagining_changes_nothing_for_real(page, panda):
+    page.locator(".rings").wait_for()
+    before = truth(page)["health"]
+    diary = (panda.memory.parent / "vie.json").read_text("utf-8")
+    go(page, "et-si", "Et si ?")
+    page.get_by_role("button", name="Sans pare-feu").click()
+    page.get_by_text("Aïe").or_(page.get_by_text("Ça pique un peu")).first.wait_for()
+    during = truth(page)["health"]
+    assert {one["id"] for one in during["pretend"]} >= {"feu-public"} and during["real"] == before["real"]
+    assert next(check for check in during["checks"] if check["id"] == "feu-public")["seen"] == "Imaginé éteint"
+    # Everywhere, the page says that it is only imagined.
+    go(page, "anneau/1", "Pare-feu")
+    page.get_by_text("Tu imagines").wait_for()
+    go(page, "et-si", "Et si ?")
+    page.locator(".result").get_by_role("button", name="Revenir à la réalité").click()
+    page.get_by_text("C’est pour de faux, promis").wait_for()
+    assert truth(page)["health"]["checks"] == before["checks"]
+    # One by one, and alone again once the window is closed.
+    page.locator(".switches summary").first.click()
+    page.get_by_role("switch", name="Pare-feu sur les réseaux publics").click()
+    page.locator(".result button").wait_for()
+    assert [one["id"] for one in truth(page)["health"]["pretend"]] == ["feu-public"]
+    key = page.evaluate("sessionStorage.getItem('cle')")
+    page.goto("about:blank")
+    end = time.time() + 20
+    while True:
+        answer = page.request.get(panda.address.split("#")[0].rstrip("/") + "/api/state", headers={"X-Panda": key}).json()
+        if not answer["health"]["pretend"]:
+            break
+        assert time.time() < end, "it still imagines"
+        time.sleep(0.5)
+    assert (panda.memory.parent / "vie.json").read_text("utf-8") == diary
+
+
 def a_danger_frightens_the_panda(page, panda):
     page.locator(".rings").wait_for()
-    state = json.loads(page.evaluate("fetch('/api/state', { headers: { 'X-Panda': sessionStorage.getItem('cle') } }).then((answer) => answer.text())"))
+    state = truth(page)
     for check in state["health"]["checks"]:
         check["state"], check["seen"] = ("danger", "Éteint") if check["id"] == "feu-public" else ("bon", check["seen"])
     page.route("**/api/stream", lambda route: route.fulfill(status=200, content_type="text/event-stream", body=f"data: {json.dumps(state)}\n\n"))
@@ -142,7 +229,7 @@ def a_danger_frightens_the_panda(page, panda):
 def no_page_scrolls_sideways(page, panda):
     for width in (360, 900, 1280, 600):
         page.set_viewport_size({"width": width, "height": 740})
-        for path, title in (("", re.compile("inquiète|peur|bien ici")), ("anneau/5", "Versions encore suivies"), ("cerveau", "Dans ma tête"), ("cerveau/souvenirs", "Mes souvenirs")):
+        for path, title in (("", re.compile("inquiète|peur|bien ici")), ("anneau/5", "Versions encore suivies"), ("attaques", re.compile("jusqu’à moi")), ("attaque/facture", "La fausse facture"), ("et-si", "Et si ?"), ("cerveau", "Dans ma tête"), ("cerveau/souvenirs", "Mes souvenirs")):
             go(page, path, title)
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, path)
 
@@ -155,7 +242,7 @@ def the_window_says_when_the_panda_is_gone(page, panda):
     assert page.title() != "Vulnagotchi"
 
 
-TESTS = [the_ten_rings_are_explained, a_sentence_becomes_a_task_at_its_time, the_clock_has_the_last_word, what_cannot_be_remembered_is_said, a_task_can_be_done_moved_and_forgotten, the_world_follows_the_pages, a_danger_frightens_the_panda, no_page_scrolls_sideways, the_window_says_when_the_panda_is_gone]
+TESTS = [the_ten_rings_are_explained, a_sentence_becomes_a_task_at_its_time, the_clock_has_the_last_word, what_cannot_be_remembered_is_said, a_task_can_be_done_moved_and_forgotten, the_world_follows_the_pages, the_panda_reminds_what_to_repair, it_stops_speaking_of_what_is_not_wanted, every_attack_is_told_step_by_step, imagining_changes_nothing_for_real, a_danger_frightens_the_panda, no_page_scrolls_sideways, the_window_says_when_the_panda_is_gone]
 
 
 def main():
