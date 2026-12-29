@@ -330,7 +330,8 @@ fn startup(eyes: &dyn Eyes) -> (usize, Vec<String>, Vec<String>) {
         for name in names {
             // An odd first byte means that the person switched it off in the settings.
             if matches!(eyes.bytes(root, &format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{approved}"), &name), Found::Yes(bytes) if bytes.first().is_some_and(|byte| byte % 2 == 1)) { continue; }
-            if let Some(path) = eyes.text(root, key, &name).or(String::new()).as_str().into_program() { found.push((name, path)); }
+            // It does not have to be afraid of itself.
+            if let Some(path) = eyes.text(root, key, &name).or(String::new()).as_str().into_program().filter(|path| std::env::current_exe().map_or(true, |me| me != *path)) { found.push((name, path)); }
         }
     }
     found.extend(eyes.startup_files().into_iter().map(|path| (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), path)));

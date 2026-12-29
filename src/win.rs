@@ -1,4 +1,5 @@
-//! The questions asked to Windows. Everything here only reads: no function changes a setting.
+//! The questions asked to Windows. They only read. The one thing ever written is the wish of the
+//! person to see the panda come with Windows.
 
 use std::{ffi::c_void, io, mem::{size_of, transmute}, os::windows::ffi::OsStrExt, path::{Path, PathBuf}, ptr::{null, null_mut}};
 
@@ -27,6 +28,8 @@ extern "system" {
 #[link(name = "advapi32")]
 extern "system" {
     fn RegGetValueW(root: isize, key: *const u16, value: *const u16, flags: u32, kind: *mut u32, output: *mut c_void, size: *mut u32) -> i32;
+    fn RegSetKeyValueW(root: isize, key: *const u16, value: *const u16, kind: u32, input: *const c_void, size: u32) -> i32;
+    fn RegDeleteKeyValueW(root: isize, key: *const u16, value: *const u16) -> i32;
     fn RegOpenKeyExW(root: isize, key: *const u16, options: u32, access: u32, out: *mut Raw) -> i32;
     fn RegCloseKey(key: Raw) -> i32;
     fn RegEnumKeyExW(key: Raw, index: u32, name: *mut u16, size: *mut u32, reserved: Raw, class: *mut u16, class_size: *mut u32, written: *mut i64) -> i32;
@@ -163,18 +166,28 @@ pub fn names(root: Root, key: &str, below: bool) -> Found<Vec<String>> {
 // ---------------------------------------------------------------- objects of Windows
 
 /// An object made by Windows. Its functions are reached by their place in a table.
-struct Object(Raw);
+pub struct Object(Raw);
 impl Object {
-    fn new(class: &Guid, interface: &Guid) -> Option<Self> {
+    pub fn new(class: &Guid, interface: &Guid) -> Option<Self> {
         let mut out = null_mut();
-        // SAFETY: both identifiers have sixteen bytes. 1: inside this program.
-        (unsafe { CoCreateInstance(class, null_mut(), 1, interface, &mut out) } >= 0 && !out.is_null()).then_some(Self(out))
+        // SAFETY: both identifiers have sixteen bytes. 5: inside this program, or in another one of this computer.
+        (unsafe { CoCreateInstance(class, null_mut(), 5, interface, &mut out) } >= 0 && !out.is_null()).then_some(Self(out))
+    }
+    /// Takes an object that Windows has just given.
+    pub fn given(raw: Raw) -> Option<Self> { (!raw.is_null()).then_some(Self(raw)) }
+    pub fn raw(&self) -> Raw { self.0 }
+    /// The same object, seen another way.
+    pub fn like(&self, interface: &Guid) -> Option<Self> {
+        let mut out = null_mut();
+        // SAFETY: the first function of every object.
+        unsafe { let ask: extern "system" fn(Raw, *const Guid, *mut Raw) -> i32 = transmute(self.function(0)); ask(self.0, interface, &mut out) };
+        Self::given(out)
     }
     /// SAFETY: `place` must exist in the table of this object.
-    unsafe fn function(&self, place: usize) -> *const c_void { *(*(self.0 as *const *const *const c_void)).add(place) }
+    pub unsafe fn function(&self, place: usize) -> *const c_void { *(*(self.0 as *const *const *const c_void)).add(place) }
     /// Calls a function that only writes one value.
     /// SAFETY: the function at this place must take one pointer to a `T`.
-    unsafe fn read<T>(&self, place: usize, mut start: T) -> Option<T> {
+    pub unsafe fn read<T>(&self, place: usize, mut start: T) -> Option<T> {
         let call: extern "system" fn(Raw, *mut T) -> i32 = transmute(self.function(place));
         (call(self.0, &mut start) >= 0).then_some(start)
     }
@@ -186,7 +199,7 @@ impl Drop for Object {
     }
 }
 
-const fn guid(text: &str) -> Guid {
+pub const fn guid(text: &str) -> Guid {
     let bytes = text.as_bytes();
     let (mut raw, mut at, mut index) = ([0u8; 16], 0, 0);
     while index < 16 {
@@ -314,6 +327,22 @@ pub fn doors() -> Vec<(u16, u32)> {
 
 pub fn folder(variable: &str) -> PathBuf { std::env::var_os(variable).map(PathBuf::from).unwrap_or_default() }
 pub fn of_windows(path: &Path) -> bool { path.starts_with(folder("SystemRoot")) }
+
+const RUN: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+pub fn comes_with_windows() -> bool { matches!(text(Root::User, RUN, "Vulnagotchi"), Found::Yes(_)) }
+
+/// The panda can only remind something if it is there. This is the usual list, shown in the settings.
+pub fn come_with_windows(wanted: bool) -> io::Result<()> {
+    let (key, value) = (wide(RUN), wide("Vulnagotchi"));
+    // SAFETY: the size of the text is given in bytes, with its final zero.
+    let status = unsafe {
+        if wanted {
+            let command = wide(format!("\"{}\"", std::env::current_exe()?.display()));
+            RegSetKeyValueW(Root::User.raw(), key.as_ptr(), value.as_ptr(), 1, command.as_ptr() as _, (command.len() * 2) as u32)
+        } else { RegDeleteKeyValueW(Root::User.raw(), key.as_ptr(), value.as_ptr()) }
+    };
+    if status == 0 || (!wanted && status == 2) { Ok(()) } else { Err(io::Error::from_raw_os_error(status)) }
+}
 
 /// Opens a page of the settings, or an address, like a click on it would.
 pub fn open(target: &str) {

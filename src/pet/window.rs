@@ -1,14 +1,17 @@
-//! The life of the panda on the desktop: where it is, what it does, and what it says.
+//! The life of the panda on the desktop: what it wants, what it feels, and what it says.
 
-use super::{body::{mix, smooth, Mood, Pose, RINGS}, bubble::{Bubble, Words}, paint::{Painter, View, FLOOR, TALL}, surface::{self, Event, Surface}};
-use crate::{brain::{self, Brain, Change, Task}, checks::{self, State}, health::{Health, News}, win};
-use std::{io, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use super::{body::{mix, smooth, Mood, Pose, RINGS}, bubble::{Bubble, Form, Words, Zone}, draft::{Draft, Part}, gl::Raw, motion::{self, Mover, Place, Spot, Step}, paint::{Painter, View, SPAN}, sparks::{Sign, Sparks}, surface::{self, Event, Surface}, world};
+use crate::{brain::{self, Brain, Change, Moment, Task}, checks::{self, State}, health::{Health, News}, sound, win};
+use std::{cell::Cell, f32::consts::FRAC_PI_2, io, path::PathBuf, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 #[link(name = "user32")]
 extern "system" {
     fn GetDpiForSystem() -> u32;
     fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+    fn GetLastInputInfo(info: *mut [u32; 2]) -> i32;
 }
+#[link(name = "kernel32")]
+extern "system" { fn GetTickCount() -> u32; }
 #[link(name = "shell32")]
 extern "system" { fn SHQueryUserNotificationState(state: *mut i32) -> i32; }
 
@@ -18,11 +21,13 @@ pub struct Trial {
     pub limit: Option<Duration>,
     pub photos: Option<PathBuf>,
     pub play: Vec<(f32, Act)>,
+    /// Acts as if someone was always there.
+    pub awake: bool,
 }
 
 /// One step of a test.
 #[derive(Clone)]
-pub enum Act { Be(Mood), Walk(f32), Type(String), Press(usize), Menu, Pretend(Vec<String>) }
+pub enum Act { Be(Mood), Walk(f32), Climb, Down, Type(String), Touch(Zone), Menu, Pretend(Vec<String>) }
 
 pub struct Options {
     /// Height of the panda, in points of a normal screen.
@@ -31,7 +36,7 @@ pub struct Options {
 }
 
 impl Default for Options {
-    fn default() -> Self { Self { size: 210., trial: Trial::default() } }
+    fn default() -> Self { Self { size: 165., trial: Trial::default() } }
 }
 
 /// A small random generator: the panda needs whims, not secrets.
@@ -46,14 +51,25 @@ impl Dice {
 }
 
 /// What the panda is talking about.
-enum Talk { Say(String, String, f32), Remind(Task), Warn(News), Ask(String, String), Menu }
+enum Talk { Say(String, String, f32), Remind(Task), Warn(News), Ask(Draft), Menu, Tasks }
 
-/// A film, a game or a presentation fills the screen.
-fn busy() -> bool {
+/// 2 and 3: a film or a game fills the screen. 4: a presentation.
+fn screen_state() -> i32 {
     let mut state = 0;
     // SAFETY: writes one number.
-    unsafe { SHQueryUserNotificationState(&mut state) == 0 && matches!(state, 2..=4) }
+    if unsafe { SHQueryUserNotificationState(&mut state) } == 0 { state } else { 0 }
 }
+
+/// Seconds since the person last touched the mouse or the keyboard.
+fn alone() -> f32 {
+    let mut info = [8u32, 0];
+    // SAFETY: the structure is two numbers, and announces its size.
+    unsafe { GetLastInputInfo(&mut info); GetTickCount().wrapping_sub(info[1]) as f32 / 1000. }
+}
+
+/// A reaction that lasts a moment, over what the panda was doing.
+#[derive(Clone, Copy)]
+struct Reaction { mood: Mood, until: f32 }
 
 pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Result<()> {
     // SAFETY: no pointer. -4: real points of each screen, so that nothing is blurred.
@@ -66,25 +82,35 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
     let mut bubble = Bubble::new(zoom)?;
     // A baby is smaller. It takes its new size when it wakes up.
     let unit = options.size * zoom / 2.35 * mix(0.8, 1.1, health.growth());
-    let size = [(unit * 5.8) as i32 & !1, (unit * TALL) as i32 & !1];
-    body.resize(size)?;
+    let side = (unit * SPAN) as i32 & !1;
+    body.resize([side, side])?;
+    let icons = world::watch_icons(zoom);
 
     let trial = options.trial;
     let start = Instant::now();
     let mut dice = Dice((win::clock() as u32).wrapping_mul(std::process::id()) | 1);
     let ground = surface::free(surface::cursor());
-    // Where the feet are, on the screen.
-    let (mut x, mut y) = (mix(ground[0], ground[2], 0.72), ground[3]);
-    let (mut speed, mut target, mut mood) = ([0f32; 2], None::<f32>, Mood::Happy);
-    let (mut pose, mut turned, mut look, mut stride, mut sway) = (Pose::of(Mood::Happy), 0.12f32, [0f32; 2], 0f32, 0f32);
-    let (mut next, mut petted, mut held, mut pressed, mut grip) = (3f32, 0f32, false, false, [0f32; 2]);
+    let mut mover = Mover::new(mix(ground[0], ground[2], 0.72), ground[3], unit);
+    let mut ledges = vec![];
+    let mut looked = f32::MIN;
+    let mut mood = Mood::Happy;
+    let reaction: Cell<Option<Reaction>> = Cell::new(None);
+    let (mut pose, mut turned, mut roll, mut look, mut stride, mut sway) = (Pose::of(Mood::Happy), 0.12f32, 0f32, [0f32; 2], 0f32, 0f32);
+    let (mut next, mut petted, mut held, mut pressed, mut grip, mut carried) = (3f32, 0f32, false, false, [0f32; 2], [0f32; 2]);
+    let (mut squash, mut spring, mut hop, mut hop_speed) = (0f32, 0f32, 0f32, 0f32);
+    let (mut pokes, mut poked, mut press_place) = (0, f32::MIN, [0; 2]);
     let (mut last, mut mouse, mut played, mut photo) = (Instant::now(), surface::cursor(), 0, 0);
+    let mut sparks = Sparks::default();
     let mut talk: Option<Talk> = None;
+    let mut before: Raw = std::ptr::null_mut();
+    let (mut asked, mut writing_for) = (false, 0f32);
     let mut checked = i64::MIN;
     let mut waiting: Vec<Task> = vec![];
+    let mut rung = f32::MIN;
     let (mut known, mut lights, mut worst) = (u64::MAX, [1f32; RINGS], State::Good);
     let mut rings = [1f32; RINGS];
-    let (mut fright, mut dull) = (0f32, 0f32);
+    let mut dull = 0f32;
+    let mut away = false;
 
     loop {
         surface::listen();
@@ -93,67 +119,97 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         let dt = last.elapsed().as_secs_f32().min(0.1);
         last = begin;
         let time = start.elapsed().as_secs_f32();
-        if trial.play.is_empty() && busy() {
-            // It leaves, and keeps the reminders for later.
+        let now = win::clock();
+        // The clock is read at every picture: a reminder comes in the first instant of its minute.
+        if now != checked {
+            checked = now;
+            waiting.extend(brain.lock().unwrap().ring(now));
+        }
+        let state = if trial.play.is_empty() { screen_state() } else { 0 };
+        let reminding = matches!(talk, Some(Talk::Remind(_))) || !waiting.is_empty();
+        // During a film or a game it leaves, and only comes back for a reminder. Never in a presentation.
+        if state == 4 || (matches!(state, 2 | 3) && !reminding) {
             body.hide();
             bubble.hide();
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(200));
             continue;
         }
 
         let point = surface::cursor();
         let moved = (point[0] - mouse[0]).abs() + (point[1] - mouse[1]).abs();
         mouse = point;
-        let (mut touched, mut double, mut menu) = (false, false, false);
+        let (mut touched, mut double, mut menu, mut poke) = (false, false, false, false);
         for event in body.events() {
             match event {
-                Event::Press(_) => pressed = true,
-                Event::Release => pressed = false,
-                Event::Double => double = true,
+                Event::Press(_) => { pressed = true; press_place = point; }
+                Event::Release => { poke |= pressed && (point[0] - press_place[0]).abs() + (point[1] - press_place[1]).abs() < 6; pressed = false; }
+                Event::Double(_) => double = true,
                 Event::Right => menu = true,
                 Event::Move(_) => touched = true,
                 _ => {}
             }
         }
-        pressed &= surface::button_down();
-        let ground = surface::free([x as i32, (y - unit) as i32]);
+        let ground = surface::free([mover.x as i32, (mover.y - unit) as i32]);
+        if time - looked > 0.12 {
+            looked = time;
+            ledges = world::ledges(&world::windows(), &icons.lock().unwrap(), ground, unit);
+        }
+        let react = |mood: Mood, seconds: f32| reaction.set(Some(Reaction { mood, until: time + seconds }));
 
         // ---- in the hand of the person
-        if pressed {
-            if !held { grip = [x - point[0] as f32, y - point[1] as f32]; }
+        pressed &= surface::button_down();
+        let dragged = pressed && (held || (point[0] - press_place[0]).abs() + (point[1] - press_place[1]).abs() > 6);
+        if dragged {
+            if !held { grip = [mover.x - point[0] as f32, mover.y - point[1] as f32]; mover.fall([0.; 2]); }
             let aim = [point[0] as f32 + grip[0], point[1] as f32 + grip[1]];
-            speed = [(aim[0] - x) / dt.max(0.01), (aim[1] - y) / dt.max(0.01)];
-            (x, y, target) = (aim[0], aim[1], None);
-        } else if held { speed = speed.map(|value| value.clamp(-1800., 1800.)); }
-        held = pressed;
-        let flying = y < ground[3] - 3. || (held && moved > 0);
-        if !held && y < ground[3] - 0.5 {
-            speed[1] += 3200. * dt;
-            x += speed[0] * dt;
-            y += speed[1] * dt;
-            if y >= ground[3] {
-                y = ground[3];
-                // A small bounce if it fell from high.
-                speed = if speed[1] > 700. { y -= 1.; [speed[0] * 0.4, -speed[1] * 0.22] } else { [0.; 2] };
-            }
-        } else if !held { y = ground[3]; }
-        x = x.clamp(ground[0] + unit * 0.8, ground[2] - unit * 0.8);
+            let speed = [(aim[0] - mover.x) / dt.max(0.01), (aim[1] - mover.y) / dt.max(0.01)];
+            for (value, new) in carried.iter_mut().zip(speed) { *value = mix(*value, new, 0.5); }
+            (mover.x, mover.y) = (aim[0], aim[1]);
+        } else if held {
+            mover.release(carried.map(|value| value.clamp(-2200., 2200.)), &ledges);
+            carried = [0.; 2];
+        }
+        held = dragged;
 
+        // ---- its body answers
+        if !held {
+            let ready = smooth(0.7, 0.98, pose.stance) > 0.5 && (turned - 1.22 * mover.way).abs() < 0.35;
+            match mover.update(dt, ready, &ledges, ground) {
+                // The window has gone: nothing under its feet.
+                Some(motion::Event::Lost) => react(Mood::Surprised, 0.5),
+                Some(motion::Event::Landed(speed)) => {
+                    spring += (speed / unit * 0.12).min(5.);
+                    if speed > unit * 38. {
+                        react(Mood::Dizzy, 3.2);
+                        for _ in 0..5 { sparks.add(Sign::Star, [0., 1.9], || dice.roll()); }
+                    }
+                }
+                _ => {}
+            }
+        }
         // ---- strokes: the mouse moves over it without pressing
         petted = if touched && !pressed && moved > 2 { (petted + dt * 2.2).min(1.6) } else { (petted - dt * 0.7).max(0.) };
+        if poke {
+            pokes = if time - poked < 1.4 { pokes + 1 } else { 1 };
+            poked = time;
+            if pokes >= 3 { react(Mood::Tickled, 1.6); } else { react(Mood::Surprised, 0.9); }
+            if hop <= 0. && !mover.flying() { hop_speed = if pokes >= 3 { 2.2 } else { 4.2 }; }
+        }
 
         // ---- the test plays its part
-        let (mut letters, mut choice): (Vec<u16>, Option<usize>) = (vec![], None);
+        let (mut letters, mut touches): (Vec<u16>, Vec<Zone>) = (vec![], vec![]);
         while let Some((_, act)) = trial.play.get(played).filter(|(when, _)| time > *when) {
             played += 1;
             next = f32::MAX;
             match act.clone() {
-                Act::Be(chosen) => (mood, target) = (chosen, None),
-                Act::Walk(share) => (mood, target) = (Mood::Walking, Some(mix(ground[0] + unit, ground[2] - unit, share))),
+                Act::Be(chosen) => { mood = chosen; mover.steps.clear(); }
+                Act::Walk(share) => mover.steps = vec![Step::Go(mix(ground[0] + unit, ground[2] - unit, share))],
+                Act::Climb => mover.steps = ledges.iter().filter(|ledge| matches!(ledge.spot, Spot::Window(_))).find_map(|ledge| [-1f32, 1.].into_iter().enumerate().find(|(index, _)| ledge.sides[*index]).map(|(_, side)| Step::Climb(ledge.spot, side))).into_iter().collect(),
+                Act::Down => mover.steps = vec![Step::Down(1.)],
                 Act::Type(text) => letters.extend(text.encode_utf16()),
-                Act::Press(index) => choice = Some(index),
+                Act::Touch(zone) => touches.push(zone),
                 Act::Menu => menu = true,
-                Act::Pretend(ids) => { next = time + 1e9; health.pretend(ids); }
+                Act::Pretend(ids) => health.pretend(ids),
             }
         }
 
@@ -161,154 +217,243 @@ pub fn run(options: Options, brain: Arc<Mutex<Brain>>, health: Health) -> io::Re
         if known != health.version() {
             known = health.version();
             let checks = health.checks();
-            let before = worst;
+            let old = worst;
             (lights, worst) = (checks::rings(&checks), checks.iter().map(|check| check.state).max().unwrap_or(State::Good));
-            if worst == State::Bad && before != State::Bad { fright = time + 7.; }
+            if worst == State::Bad && old != State::Bad { react(Mood::Scared, 7.); hop_speed = 4.; }
         }
 
         // ---- the conversation
-        let (clicked, events) = bubble.listen();
-        choice = clicked.or(choice);
-        letters.extend(events.iter().filter_map(|event| if let Event::Letter(letter) = event { Some(*letter) } else { None }));
-        let now = win::clock();
-        if now != checked {
-            checked = now;
-            waiting.extend(brain.lock().unwrap().ring(now));
-        }
+        let (zones, events) = bubble.listen();
+        touches.extend(zones);
         if menu { talk = Some(Talk::Menu); }
-        if double { talk = Some(Talk::Ask(String::new(), String::new())); }
-        let writing = matches!(talk, Some(Talk::Ask(..)));
+        if double { talk = Some(Talk::Ask(Draft::default())); }
+        let writing = matches!(talk, Some(Talk::Ask(_)));
         // It never cuts someone who is writing.
         if !waiting.is_empty() && !writing && !matches!(talk, Some(Talk::Remind(_))) {
             talk = Some(Talk::Remind(waiting.remove(0)));
-            target = None;
+            (rung, hop_speed) = (f32::MIN, 5.);
         }
-        if talk.is_none() && waiting.is_empty() {
+        if talk.is_none() {
             if let Some(news) = health.news() {
-                if news.serious { fright = time + 7.; }
-                if news.better { (mood, next, talk) = (Mood::Eating, time + 5., Some(Talk::Say("Merci".into(), format!("{} : {}", news.title, news.seen), time + 5.))); } else { talk = Some(Talk::Warn(news)); }
+                if news.serious { react(Mood::Scared, 7.); hop_speed = 4.; }
+                if news.better { react(Mood::Eating, 6.); talk = Some(Talk::Say("Merci".into(), format!("{} : {}", news.title, news.seen), time + 5.)); } else { talk = Some(Talk::Warn(news)); }
             }
         }
-        let mut answer = None;
-        let mut close = false;
+        // The notes sound again after one minute, then every five, until someone answers.
+        if matches!(talk, Some(Talk::Remind(_))) && time > rung {
+            sound::ring();
+            rung = time + if rung == f32::MIN { 60. } else { 300. };
+            hop_speed = 5.;
+        }
+        let button = touches.iter().find_map(|zone| if let Zone::Button(index) = zone { Some(*index) } else { None });
+        let mut following: Option<Option<Talk>> = None;
+        let say = |title: &str, detail: &str| Some(Some(Talk::Say(title.into(), detail.into(), time + 4.)));
         match &mut talk {
-            Some(Talk::Say(_, _, until)) => close = time > *until,
-            Some(Talk::Remind(task)) => if let Some(index) = choice {
+            Some(Talk::Say(_, _, until)) => if time > *until || button.is_some() { following = Some(None); },
+            Some(Talk::Remind(task)) => if let Some(index) = button {
                 let change = match index { 0 => Change::Done, 1 => Change::Later(10), _ => Change::Later((9 * 60 - now.rem_euclid(1440)) + 1440) };
                 brain.lock().unwrap().change(task.id, change, now)?;
-                if change == Change::Done { mood = Mood::Happy; answer = Some(("Bravo".to_string(), "Je l’efface de ma tête".to_string())); } else { answer = Some(("D’accord".into(), "Je reviens te le dire".into())); }
-                if change == Change::Done && task.repeat != brain::Repeat::Never { answer = Some(("Bravo".into(), "Je m’en souviens pour la prochaine fois".into())); }
+                following = if change != Change::Done { say("D’accord", &format!("Je reviens {}", brain::say(now + if index == 1 { 10 } else { (9 * 60 - now.rem_euclid(1440)) + 1440 }, now))) } else {
+                    react(Mood::Joy, 1.7);
+                    hop_speed = 5.5;
+                    for _ in 0..6 { sparks.add(Sign::Star, [0., 2.], || dice.roll()); }
+                    say("Bravo", if task.repeat == brain::Repeat::Never { "Je l’efface de ma tête" } else { "Je m’en souviens pour la prochaine fois" })
+                };
             },
-            Some(Talk::Warn(news)) => match choice {
-                Some(0) => { win::open(news.page); close = true; }
-                Some(_) => close = true,
+            Some(Talk::Warn(news)) => if let Some(index) = button {
+                if index == 0 { win::open(news.page); }
+                following = Some(None);
+            },
+            Some(Talk::Tasks) => if let Some(index) = button { following = Some((index == 0).then(|| Talk::Ask(Draft::default()))); },
+            Some(Talk::Menu) => match button {
+                Some(0) => following = Some(Some(Talk::Ask(Draft::default()))),
+                Some(1) => following = Some(Some(Talk::Tasks)),
+                Some(2) => { react(Mood::Yawning, 1.8); mood = Mood::Asleep; mover.steps.clear(); next = time + 600.; following = Some(None); }
+                Some(3) => {
+                    let wanted = !win::comes_with_windows();
+                    following = match win::come_with_windows(wanted) { Ok(()) if wanted => say("D’accord", "Je viendrai chaque fois que tu allumes le PC"), Ok(()) => say("D’accord", "Je ne viendrai que si tu m’appelles"), Err(_) => say("Windows a refusé", "Rien n’a changé") };
+                }
+                Some(4) => break,
+                Some(_) => following = Some(None),
                 None => {}
             },
-            Some(Talk::Menu) => match choice {
-                Some(0) => answer = None,
-                Some(1) => { mood = Mood::Asleep; target = None; next = time + 600.; close = true; }
-                Some(2) => break,
-                Some(_) => close = true,
-                None => {}
-            },
-            Some(Talk::Ask(typed, problem)) => {
-                for letter in char::decode_utf16(letters.iter().copied()).flatten() {
-                    match letter {
-                        '\u{8}' => { typed.pop(); problem.clear(); }
-                        // Ctrl and backspace: the last word.
-                        '\u{7f}' => { let cut = typed.trim_end().rfind(' ').map_or(0, |at| at + 1); typed.truncate(cut); }
-                        '\u{1b}' => close = true,
-                        '\r' => choice = Some(0),
-                        letter if !letter.is_control() && typed.chars().count() < 200 => { typed.push(letter); problem.clear(); }
+            Some(Talk::Ask(draft)) => {
+                for event in events {
+                    match event {
+                        Event::Letter(letter) => letters.push(letter),
+                        Event::Key(key) => { let up = key == 0x26; match draft.focus { Part::Hour => draft.touch(if up { Part::HourUp } else { Part::HourDown }, now), Part::Minute => draft.touch(if up { Part::MinuteUp } else { Part::MinuteDown }, now), _ => {} } }
                         _ => {}
                     }
                 }
-                match choice {
-                    Some(0) if !typed.trim().is_empty() => match brain.lock().unwrap().add(typed, now) {
-                        Ok(task) => answer = Some((format!("Retenu : {}", task.text), task.due.map_or("Sans date : je ne te dérangerai pas".into(), |due| format!("Je te le rappelle {}", brain::say(due, now))))),
-                        Err(message) => *problem = message,
-                    },
-                    Some(1) => close = true,
-                    _ => {}
+                for zone in &touches { if let Zone::Part(part) = zone { draft.touch(*part, now); } }
+                let mut save = button == Some(0);
+                for letter in char::decode_utf16(letters.iter().copied()).flatten() {
+                    match letter {
+                        '\u{1b}' => following = Some(None),
+                        '\r' => save = true,
+                        '\t' => draft.next(surface::shift_down(), now),
+                        // Ctrl and V
+                        '\u{16}' => for letter in surface::pasted().chars() { draft.letter(letter, now); },
+                        letter => draft.letter(letter, now),
+                    }
+                }
+                if button == Some(1) { following = Some(None); }
+                if save {
+                    let made = brain.lock().unwrap().add_at(draft.result(now), now);
+                    match made {
+                        Ok(task) => { react(Mood::Joy, 1.2); hop_speed = 4.; following = say(&format!("Retenu : {}", task.text), &task.due.map_or("Sans heure : je ne te dérangerai pas".into(), |due| format!("Je te le rappelle {}", brain::say(due, now)))); }
+                        Err(message) => draft.problem = message,
+                    }
                 }
             }
             None => {}
         }
-        if matches!(talk, Some(Talk::Menu)) && choice == Some(0) { talk = Some(Talk::Ask(String::new(), String::new())); }
-        if let Some((title, detail)) = answer { talk = Some(Talk::Say(title, detail, time + 4.)); }
-        if close { talk = None; }
-        if matches!(talk, Some(Talk::Ask(..))) && !writing && trial.play.is_empty() { bubble.surface.take_keyboard(); }
+        if let Some(new) = following { talk = new; }
+        let asking = matches!(talk, Some(Talk::Ask(_)));
+        if asking && !asked { (before, writing_for) = (surface::front(), 0.); }
+        if !asking && asked { bubble.surface.give_keyboard(before); }
+        asked = asking;
 
         // ---- whims
         let talking = talk.is_some();
-        if talking { target = None; next = next.max(time + 2.); }
-        if time > next && !flying && petted < 0.2 {
-            let roll = dice.roll();
-            if roll < 0.5 {
-                target = Some(mix(ground[0] + unit, ground[2] - unit, dice.roll()));
-                (mood, next) = (Mood::Walking, f32::MAX);
-            } else {
-                (mood, next) = if roll < 0.75 { (Mood::Happy, time + 5. + 8. * dice.roll()) } else if roll < 0.9 { (Mood::Calm, time + 6. + 8. * dice.roll()) } else { (Mood::Asleep, time + 20.) };
+        let climbing = matches!(mover.place, Place::Wall(..) | Place::Leap { .. });
+        if talking && !climbing { mover.steps.clear(); next = next.max(time + 2.); }
+        let idle = if trial.play.is_empty() && !trial.awake { alone() } else { 0. };
+        if idle > 300. && !away && mover.still() { away = true; react(Mood::Yawning, 1.8); mood = Mood::Asleep; next = f32::MAX; }
+        if away && idle < 5. { away = false; react(Mood::Stretching, 1.6); mood = Mood::Happy; next = time + 4.; }
+        if time > next && mover.still() && !held && petted < 0.2 && reaction.get().is_none() {
+            let choice = dice.roll();
+            mood = Mood::Happy;
+            // The pointer rests near it, at its height: a toy.
+            let toy = (point[0] as f32 - mover.x).abs() < unit * 9. && (mover.y - point[1] as f32).abs() < unit * 3. && moved == 0;
+            if toy && choice < 0.4 {
+                let to = point[0] as f32 - unit * 0.9 * (point[0] as f32 - mover.x).signum();
+                (mover.steps, mover.hurry, next) = (vec![Step::Go(to)], true, time + 6.);
+                mood = Mood::Reaching;
+            } else if choice < 0.66 {
+                mover.steps = motion::plan(&mover, &ledges, ground, &mut || dice.roll());
+                mover.hurry = dice.roll() < 0.3;
+                next = time + 2.5 + 5. * dice.roll();
+            } else if choice < 0.73 { react(Mood::Grooming, 4.); next = time + 5.; }
+            else if choice < 0.78 { react(Mood::Stretching, 1.7); next = time + 3.; }
+            else if choice < 0.86 { react(Mood::Eating, 6.); next = time + 8.; }
+            else if choice < 0.95 { mood = Mood::Calm; next = time + 5. + 6. * dice.roll(); }
+            else { react(Mood::Yawning, 1.8); mood = Mood::Asleep; next = time + 25.; }
+        }
+        if reaction.get().is_some_and(|now| time > now.until) { reaction.set(None); }
+
+        let walking = mover.way != 0. && matches!(mover.place, Place::On(_));
+        let shown = if held { Mood::Held } else {
+            match (&mover.place, reaction.get()) {
+                (Place::Air, _) => Mood::Held,
+                (Place::Leap { .. }, _) => Mood::Leaping,
+                (Place::Wall(..), _) => Mood::Climbing,
+                _ if mover.crouch > 0. => Mood::Crouching,
+                (_, Some(reaction)) if !walking => reaction.mood,
+                _ if petted > 0.4 => Mood::Petted,
+                _ if walking => Mood::Walking,
+                _ => match (&talk, mood) {
+                    (Some(Talk::Remind(_)), _) => Mood::Calling,
+                    (Some(_), Mood::Asleep) => Mood::Calm,
+                    (_, Mood::Happy) if worst == State::Bad => Mood::Sick,
+                    (_, Mood::Happy) if worst == State::Weak => Mood::Calm,
+                    _ => mood,
+                },
             }
-        }
-        if target.is_none() && mood == Mood::Walking { (mood, next) = (Mood::Happy, time + 3.); }
-        let mut wanted = 0.12;
-        if let Some(to) = target.filter(|_| !flying && petted < 0.4) {
-            let way = to - x;
-            wanted = 1.22 * way.signum();
-            // It stands up and turns before it leaves.
-            let ready = smooth(0.7, 0.98, pose.stance);
-            x += way.signum() * (unit * 1.15 * ready * dt).min(way.abs());
-            stride += 6.6 * ready * dt;
-            if way.abs() < 2. { (target, mood, next) = (None, Mood::Happy, time + 3. + 6. * dice.roll()); }
-        }
-        let shown = if flying { Mood::Held } else if petted > 0.4 { Mood::Petted } else if matches!(talk, Some(Talk::Remind(_))) { Mood::Calling } else if time < fright { Mood::Scared } else if talking && mood == Mood::Asleep { Mood::Calm } else if mood == Mood::Happy && worst >= State::Weak { if worst == State::Bad { Mood::Sick } else { Mood::Calm } } else { mood };
+        };
 
         // ---- the body follows
         let ease = |rate: f32| 1. - (-rate * dt).exp();
-        pose.approach(Pose::of(shown), ease(if flying { 12. } else { 4.2 }));
-        turned = mix(turned, wanted, ease(5.));
-        let toward = if target.is_some() { [0.; 2] } else { [(point[0] as f32 - x) / (unit * 5.), (y - unit * 1.6 - point[1] as f32) / (unit * 5.)].map(|value: f32| value.clamp(-1., 1.)) };
+        let quick = matches!(shown, Mood::Held | Mood::Surprised | Mood::Leaping | Mood::Crouching | Mood::Joy | Mood::Climbing);
+        pose.approach(Pose::of(shown), ease(if quick { 13. } else { 5. }));
+        let (wanted, wanted_roll) = match mover.place {
+            Place::Wall(_, side) => (-1.22 * side * mover.up, -side * FRAC_PI_2),
+            // During a jump to a wall it already turns to land on its paws.
+            Place::Leap { ref end, time, length, .. } => match **end { Place::Wall(_, side) => (-1.22 * side, -side * FRAC_PI_2 * smooth(0.3, 1., time / length)), _ => (1.22 * mover.way, 0.) },
+            _ => (if mover.way != 0. { 1.22 * mover.way } else if shown == Mood::Stretching { 0.95 } else { 0.12 }, 0.),
+        };
+        turned = mix(turned, wanted, ease(8.));
+        roll = mix(roll, wanted_roll, ease(if climbing { 16. } else { 9. }));
+        stride += dt * match shown { Mood::Walking => if mover.runs { 15. } else { 9. }, Mood::Climbing => 11., _ => 0. };
+        let busy = mover.way != 0. || climbing;
+        let toward = if busy { [0.; 2] } else { [(point[0] as f32 - mover.x) / (unit * 5.), (mover.y - unit * 1.6 - point[1] as f32) / (unit * 5.)].map(|value: f32| value.clamp(-1., 1.)) };
         for (value, aim) in look.iter_mut().zip(toward) { *value = mix(*value, aim, ease(6.)); }
-        sway = mix(sway, if held { (-speed[0] / 2600.).clamp(-0.55, 0.55) } else { 0. }, ease(9.));
+        sway = mix(sway, if held { (-carried[0] / 2600.).clamp(-0.55, 0.55) } else if mover.place == Place::Air { (mover.speed[0] / 2600.).clamp(-0.5, 0.5) } else if petted > 0.4 { 0.12 * look[0].signum() } else { 0. }, ease(9.));
+        // Its body is a spring: it flattens when it lands, and hops when it is surprised.
+        spring += (-squash * 260. - spring * 17.) * dt;
+        squash = (squash + spring * dt).clamp(-0.2, 0.34);
+        if hop > 0. || hop_speed > 0. {
+            hop_speed -= 26. * dt;
+            hop += hop_speed * dt;
+            if hop <= 0. { spring += 2.4; (hop, hop_speed) = (0., 0.); }
+        }
+        match shown {
+            Mood::Petted => sparks.often(Sign::Heart, 0.45, dt, [0., 2.05], || dice.roll()),
+            Mood::Asleep => sparks.often(Sign::Sleep, 1.5, dt, [0.75, 1.6], || dice.roll()),
+            Mood::Dizzy => sparks.often(Sign::Star, 0.35, dt, [0., 2.1], || dice.roll()),
+            Mood::Scared => sparks.often(Sign::Drop, 0.3, dt, [0., 2.], || dice.roll()),
+            Mood::Eating => sparks.often(Sign::Crumb, 0.22, dt, [0., 1.1], || dice.roll()),
+            _ => {}
+        }
+        sparks.update(dt);
         let alive = pose.alive(shown, time, stride, look, sway);
         for (ring, light) in rings.iter_mut().zip(lights) { *ring = mix(*ring, light, ease(3.)); }
         dull = mix(dull, if worst == State::Bad { 0.5 } else { 0. }, ease(1.5));
-        // On four legs its tail is long: the picture slides to keep the whole body inside.
-        let shift = 0.95 * turned.sin() * alive.stance;
-        painter.draw(size, &View { pose: &alive, mood: shown, time, turned, look, rings, shift, dull, glow: if worst == State::Bad { [1.2, 0.12, 0.06] } else { [1., 0.55, 0.16] }, layers: 14 }, body.pixels())?;
-        body.show([(x - shift * unit - size[0] as f32 / 2.).round() as i32, (y - size[1] as f32 * (1. - FLOOR) + unit * 0.03).round() as i32], 1.);
+        // On four legs its tail is long: the body slides to stay in the middle.
+        let shift = if climbing { 0.5 } else { 0.95 } * turned.sin() * alive.stance;
+        let on_ground = matches!(mover.place, Place::On(_)) && !held;
+        painter.draw([side, side], &View { pose: &alive, mood: shown, time, turned, look, rings, shift, roll, squash: squash + (mover.crouch * 0.6).min(0.2), shade: if on_ground { 1. - (hop * 1.5).min(0.8) } else { 0. }, bamboo: shown == Mood::Eating, dull, glow: if worst == State::Bad { [1.2, 0.12, 0.06] } else { [1., 0.55, 0.16] }, layers: 14 }, body.pixels())?;
+        sparks.draw(body.pixels(), [side, side], unit);
+        // The slide of the body is taken back here, so that its feet stay where they are.
+        let (s, c) = roll.sin_cos();
+        let place = [mover.x - shift * c * unit - side as f32 / 2., mover.y + shift * s * unit - hop * unit - side as f32 / 2.];
+        body.show(place.map(|value| value.round() as i32), 1.);
 
         // ---- the bubble follows the head
         let words = talk.as_ref().map(|talk| match talk {
             Talk::Say(title, detail, _) => Words { title: title.clone(), detail: detail.clone(), ..Default::default() },
-            Talk::Remind(task) => Words { title: task.text.clone(), detail: task.due.map(|due| if now - due < 2 { "C’est maintenant".into() } else { format!("Prévu {}", brain::say(due, now)) }).unwrap_or_default(), buttons: vec!["C’est fait", "Dans 10 min", "Demain"], ..Default::default() },
+            Talk::Remind(task) => Words { title: task.text.clone(), detail: task.due.map(|due| if now - due < 2 { "C’est l’heure".into() } else { format!("Prévu {}", brain::say(due, now)) }).unwrap_or_default(), buttons: vec!["C’est fait", "Dans 10 min", "Demain"], ..Default::default() },
             Talk::Warn(news) => Words { title: news.title.into(), detail: news.seen.clone(), buttons: vec!["Réparer", "Plus tard"], ..Default::default() },
-            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Dormir", "Partir", "Rien"], ..Default::default() },
-            Talk::Ask(typed, problem) => {
-                let found = brain::understand(typed, now);
-                let detail = if !problem.is_empty() { problem.clone() } else if typed.trim().is_empty() { "Écris-le comme tu le dirais".into() } else { found.due.map_or("Ajoute un jour ou une heure si tu veux un rappel".into(), |due| format!("Rappel {}{}", brain::say(due, now), match found.repeat { brain::Repeat::Never => "", brain::Repeat::Daily => ", puis tous les jours", brain::Repeat::Workdays => ", puis en semaine", brain::Repeat::Weekly => ", puis chaque semaine", brain::Repeat::Monthly => ", puis chaque mois" })) };
-                Words { title: "Qu’est-ce que je dois retenir ?".into(), detail, typed: Some(typed.clone()), buttons: vec!["Retiens-le", "Annuler"] }
+            Talk::Menu => Words { title: "Que veux-tu faire ?".into(), buttons: vec!["Retenir une tâche", "Mes tâches", "Dormir", if win::comes_with_windows() { "Ne plus venir avec Windows" } else { "Venir avec Windows" }, "Partir", "Rien"], ..Default::default() },
+            Talk::Tasks => Words { title: "Dans ma tête".into(), detail: list(&brain.lock().unwrap(), now), buttons: vec!["Retenir une tâche", "Fermer"], ..Default::default() },
+            Talk::Ask(draft) => {
+                let detail = if !draft.problem.is_empty() { draft.problem.clone() } else { match draft.due() { None => "Choisis une heure pour que je te le rappelle".into(), Some(due) if due <= now => "Cette heure est déjà passée".into(), Some(due) => format!("Rappel {}", brain::say(due, now)) } };
+                let [day, ..] = draft.when.unwrap_or([0; 3]);
+                Words { title: "Qu’est-ce que je dois retenir ?".into(), detail, form: Some(Form { typed: draft.typed.clone(), day: if draft.when.is_some() { brain::short_day(day, now.div_euclid(1440)) } else { "Quel jour ?".into() }, clock: draft.when.map(|[_, hour, minute]| [hour, minute]), repeat: draft.repeat_name(), focus: draft.focus }), buttons: vec!["Retiens-le", "Annuler"] }
             }
         });
         if let Some(words) = &words {
             bubble.opacity = mix(bubble.opacity, 1., ease(12.));
-            bubble.show(words, [x, y - unit * 2.42 + 6. * zoom * (1. - bubble.opacity)], ground, time % 1. < 0.55)?;
+            let caret = time % 1. < 0.55 && (bubble.surface.has_keyboard() || !trial.play.is_empty());
+            bubble.show(words, [mover.x, mover.y - unit * 2.42 + 6. * zoom * (1. - bubble.opacity)], mover.y + 4. * zoom, ground, caret)?;
+            // Once it is on the screen, it takes the keyboard. Windows can refuse at first, so it insists for a second.
+            if asking && trial.play.is_empty() && writing_for < 1. { writing_for += dt; bubble.surface.take_keyboard(); if bubble.surface.has_keyboard() { writing_for = 1.; } }
         } else if bubble.surface.shown() { bubble.hide(); }
 
-        if let Some(folder) = trial.photos.as_ref().filter(|_| time as i32 > photo) {
-            photo = time as i32;
+        if let Some(folder) = trial.photos.as_ref().filter(|_| (time * 2.) as i32 > photo) {
+            photo = (time * 2.) as i32;
             for (name, surface) in [("panda", &mut body), ("bulle", &mut bubble.surface)] {
                 if !surface.shown() { continue; }
                 let [w, h] = surface.size;
                 std::fs::write(folder.join(format!("{photo:03}-{name}-{w}x{h}.raw")), surface.pixels())?;
             }
-            println!("{photo}s {shown:?} travail={:.1}ms", begin.elapsed().as_secs_f32() * 1000.);
+            println!("{photo:03} {shown:?} x={:.0} y={:.0} place={:?} travail={:.1}ms", mover.x, mover.y, mover.spot(), begin.elapsed().as_secs_f32() * 1000.);
         }
         // Thirty pictures a second when it moves, twenty when it sits, ten when it sleeps.
-        let quick = target.is_some() || flying || petted > 0. || writing || matches!(shown, Mood::Calling | Mood::Scared) || (turned - wanted).abs() > 0.05;
-        let pause = if quick { 33 } else if shown == Mood::Asleep && !talking { 100 } else { 50 };
+        let lively = held || mover.flying() || busy || petted > 0. || asking || hop > 0. || reaction.get().is_some() || matches!(shown, Mood::Calling) || (turned - wanted).abs() > 0.05;
+        let pause = if lively { 33 } else if shown == Mood::Asleep && !talking { 100 } else { 50 };
         std::thread::sleep(Duration::from_millis(pause).saturating_sub(begin.elapsed()));
     }
     Ok(())
+}
+
+/// The next tasks, one per line.
+fn list(brain: &Brain, now: Moment) -> String {
+    let mut tasks: Vec<&Task> = brain.tasks.iter().filter(|task| task.done.is_none()).collect();
+    tasks.sort_by_key(|task| task.due.unwrap_or(i64::MAX));
+    if tasks.is_empty() { return "Rien à retenir pour l’instant".into(); }
+    let more = tasks.len().saturating_sub(6);
+    let mut lines: Vec<String> = tasks.iter().take(6).map(|task| task.due.map_or(task.text.clone(), |due| format!("{}, {}", task.text, brain::say(due, now)))).collect();
+    if more > 0 { lines.push(format!("et {more} de plus")); }
+    lines.join("\n")
 }
