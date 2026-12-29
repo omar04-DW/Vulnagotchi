@@ -26,6 +26,10 @@ struct Life {
     quiet: Vec<String>,
     /// It does not speak of its worries before this moment.
     rest: Moment,
+    /// Its height on the desktop, in points of a normal screen. 0 when nothing was chosen.
+    size: f32,
+    /// The last age that it was proud of.
+    age: usize,
 }
 
 #[derive(Clone)]
@@ -33,6 +37,7 @@ pub struct Health { inside: Arc<Mutex<Inside>>, path: PathBuf }
 
 /// How long it takes to become an adult, in days without danger.
 const GROWN: f32 = 30.;
+const AGES: [&str; 3] = ["un bébé", "un jeune panda", "un adulte"];
 
 impl Health {
     pub fn open(path: PathBuf, now: Moment) -> Self {
@@ -44,6 +49,8 @@ impl Health {
             diary: json.get("diary").list().iter().map(|line| (line.get("at").number() as i64, line.get("text").text().to_string(), line.get("better").truth())).collect(),
             quiet: json.get("quiet").list().iter().map(|id| id.text().to_string()).collect(),
             rest: json.get("rest").number() as i64,
+            size: json.get("size").number() as f32,
+            age: json.get("age").number() as usize,
         };
         let out = Self { inside: Arc::new(Mutex::new(Inside { life, ..Default::default() })), path };
         if born <= 0 { out.write(now, "Je suis né sur cet ordinateur", true); }
@@ -65,7 +72,7 @@ impl Health {
     fn save(&self, life: &Life) {
         let diary: Vec<Json> = life.diary.iter().map(|(at, text, better)| map! { "at": *at, "text": text.as_str(), "better": *better }).collect();
         // A full disk must not kill the panda: it will write again at the next change.
-        let _ = store::save(&self.path, &map! { "born": life.born, "days": life.days.clone(), "quiet": life.quiet.clone(), "rest": life.rest, "diary": diary }.to_string());
+        let _ = store::save(&self.path, &map! { "born": life.born, "days": life.days.clone(), "quiet": life.quiet.clone(), "rest": life.rest, "size": life.size as f64, "age": life.age, "diary": diary }.to_string());
     }
 
     /// Takes a new look into account, and notes what changed since the one before.
@@ -148,6 +155,36 @@ impl Health {
     /// From 0, a baby, to 1, an adult.
     pub fn growth(&self) -> f32 { ((self.inside().life.days.len() as f32 - 1.) / GROWN).clamp(0., 1.) }
 
+    /// Its new age, once, on the day when it changes.
+    pub fn grew(&self, now: Moment) -> Option<&'static str> {
+        let growth = self.growth();
+        let age = (growth > 0.45) as usize + (growth >= 1.) as usize;
+        {
+            let mut inside = self.inside();
+            if age <= inside.life.age { return None; }
+            inside.life.age = age;
+        }
+        self.write(now, &format!("J’ai grandi : je suis {}", AGES[age]), true);
+        Some(AGES[age])
+    }
+
+    pub fn size(&self) -> f32 { self.inside().life.size }
+
+    pub fn resize(&self, size: f32) {
+        let mut inside = self.inside();
+        inside.life.size = size;
+        self.save(&inside.life);
+    }
+
+    /// How many dangers there are for real, and how many other things to repair.
+    pub fn troubles(&self) -> [usize; 2] {
+        let inside = self.inside();
+        [State::Bad, State::Weak].map(|state| inside.real.iter().filter(|check| check.state == state).count())
+    }
+
+    /// True when a danger waits to be told.
+    pub fn alarm(&self) -> bool { self.inside().news.iter().any(|news| news.serious) }
+
     pub fn json(&self) -> Json {
         let felt = self.checks();
         let (attacks, repairs) = attacks::json(&felt);
@@ -225,5 +262,21 @@ mod tests {
         let lines: Vec<String> = again.inside().life.diary.iter().map(|(_, text, _)| text.clone()).collect();
         assert_eq!(lines, ["Je suis né sur cet ordinateur", "Pare-feu : éteint", "Pare-feu : allumé", "Pare-feu : éteint", "Pare-feu : allumé"]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn it_is_proud_of_each_age_once() {
+        let path = std::env::temp_dir().join(format!("vulnagotchi-age-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let health = Health::open(path.clone(), 1000);
+        assert_eq!(health.grew(1000), None);
+        for (days, age) in [(15, "un jeune panda"), (31, "un adulte")] {
+            health.inside().life.days = (0..days).collect();
+            assert_eq!((health.grew(2000), health.grew(2000)), (Some(age), None));
+        }
+        health.resize(98.);
+        let again = Health::open(path.clone(), 3000);
+        assert_eq!((again.grew(3000), again.size()), (None, 98.));
+        std::fs::remove_file(path).unwrap();
     }
 }

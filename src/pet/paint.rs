@@ -36,6 +36,8 @@ pub struct View<'a> {
     /// How ill it looks: a dull coat, 0 to 1.
     pub dull: f32,
     pub glow: [f32; 3],
+    /// 0 for a baby, 1 for an adult.
+    pub growth: f32,
     /// How far the body stands from its feet along its own length, in its own units.
     pub shift: f32,
     /// Turned like the hand of a clock: a quarter of a turn on a wall.
@@ -148,7 +150,7 @@ impl Painter {
         let mut place = turn(0, 0.);
         (place[0], place[5], place[10], place[12]) = (1. + view.squash * 0.5, 1. - view.squash, 1. + view.squash * 0.5, view.shift);
         let model = multiply(&turn(2, view.roll), &multiply(&place, &turn(1, view.turned)));
-        let bones = view.pose.skeleton(&self.pivots);
+        let bones = view.pose.skeleton(&self.pivots, view.growth);
         let beat = (view.time * if view.mood == Mood::Scared { 9. } else { 4.2 }).sin().max(0.).powi(6);
 
         // SAFETY: every name was made above, and `pixels` has the size of the picture.

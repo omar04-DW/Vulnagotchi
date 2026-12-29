@@ -29,6 +29,12 @@ pub fn turn(axis: usize, angle: f32) -> Matrix {
     out
 }
 
+fn sized(size: f32) -> Matrix {
+    let mut out = IDENTITY;
+    for axis in 0..3 { out[axis * 5] = size; }
+    out
+}
+
 pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 pub fn smooth(low: f32, high: f32, value: f32) -> f32 {
     let t = ((value - low) / (high - low)).clamp(0., 1.);
@@ -170,7 +176,8 @@ impl Pose {
     }
 
     /// The matrices of all the bones. `pivots` holds the place of each joint, for both bodies.
-    pub fn skeleton(&self, pivots: &[[[f32; 3]; BONES]; 2]) -> [f32; BONES * 16] {
+    /// `growth` goes from 0, a baby with a big head and a short tail, to 1, an adult.
+    pub fn skeleton(&self, pivots: &[[[f32; 3]; BONES]; 2], growth: f32) -> [f32; BONES * 16] {
         let pivot = |bone: usize| -> [f32; 3] { std::array::from_fn(|axis| mix(pivots[0][bone][axis], pivots[1][bone][axis], self.stance)) };
         let around = |parent: &Matrix, p: [f32; 3], shift: &[f32], turns: &[Matrix]| {
             let mut out = multiply(parent, &travel(p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]));
@@ -187,18 +194,15 @@ impl Pose {
                     let side = if bone == 13 { 1. } else { -1. };
                     around(&parent, pivot(bone), &[0.; 3], &[turn(1, side * 0.12), turn(2, side * self.brow), turn(0, mix(-0.35, 1.5, self.lids[bone - 13])), turn(1, -side * 0.12)])
                 }
-                CHEST => {
-                    let size = 1. + self.breath;
-                    let mut grow = IDENTITY;
-                    for axis in 0..3 { grow[axis * 5] = size; }
-                    around(&parent, pivot(bone), shift, &[turn(1, y), turn(0, x), turn(2, z), grow])
-                }
+                CHEST => around(&parent, pivot(bone), shift, &[turn(1, y), turn(0, x), turn(2, z), sized(1. + self.breath)]),
+                HEAD => around(&parent, pivot(bone), shift, &[turn(1, y), turn(0, x), turn(2, z), sized(mix(1.03, 0.84, growth))]),
                 _ => around(&parent, pivot(bone), shift, &[turn(1, y), turn(0, x), turn(2, z)]),
             };
         }
         let mut parent = bones[HIPS];
         for (index, [x, y, z]) in self.tail.iter().enumerate() {
-            parent = around(&parent, pivot(TAIL + index), &[0.; 3], &[turn(1, *y), turn(0, *x), turn(2, *z)]);
+            // The first bone carries the others: its size is the one of the whole tail.
+            parent = around(&parent, pivot(TAIL + index), &[0.; 3], &[turn(1, *y), turn(0, *x), turn(2, *z), sized(if index == 0 { mix(0.92, 1.1, growth) } else { 1. })]);
             bones[TAIL + index] = parent;
         }
         let mut out = [0.; BONES * 16];
