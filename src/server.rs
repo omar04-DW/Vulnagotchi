@@ -2,7 +2,7 @@
 //! says or does something needs a key that changes at each start: a web page cannot guess it.
 
 use crate::{brain::{self, Brain, Change, Repeat, Understood}, health::Health, json::Json, map, win};
-use std::{io::{self, BufRead, BufReader, Read, Write}, net::{Ipv4Addr, TcpListener, TcpStream}, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{io::{self, BufRead, BufReader, Read, Write}, net::{Ipv4Addr, TcpListener, TcpStream}, sync::{atomic::{AtomicUsize, Ordering}, Arc, Mutex, MutexGuard}, time::Duration};
 
 include!(concat!(env!("OUT_DIR"), "/ui.rs"));
 
@@ -18,6 +18,8 @@ pub struct Server {
     health: Health,
     /// The last page asked from the desktop, and how many times one was asked.
     asked: Mutex<(u32, String)>,
+    /// How many windows are listening.
+    windows: AtomicUsize,
 }
 
 struct Request {
@@ -33,7 +35,7 @@ impl Server {
     pub fn start(brain: Arc<Mutex<Brain>>, health: Health) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let key = win::random::<24>()?.iter().map(|byte| format!("{byte:02x}")).collect();
-        let server = Arc::new(Self { port: listener.local_addr()?.port(), key, brain, health, asked: Mutex::default() });
+        let server = Arc::new(Self { port: listener.local_addr()?.port(), key, brain, health, asked: Mutex::default(), windows: AtomicUsize::new(0) });
         let serving = server.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -77,7 +79,13 @@ impl Server {
         };
         if !same(&request.key, &self.key) { return send(&mut out, 401, "application/json", br#"{"error":"Cette fenetre est perimee"}"#); }
         let answer = match (request.method.as_str(), path) {
-            ("GET", "stream") => return self.stream(out),
+            ("GET", "stream") => {
+                self.windows.fetch_add(1, Ordering::Relaxed);
+                let end = self.stream(out);
+                // Nobody is imagining any more: the panda feels the truth again.
+                if self.windows.fetch_sub(1, Ordering::Relaxed) == 1 { self.health.pretend(vec![]); }
+                return end;
+            }
             ("GET", "state") => Ok(self.state()),
             ("POST", path) => self.act(path, &Json::parse(&request.body).unwrap_or_default()),
             _ => Err("Adresse inconnue".into()),
@@ -118,6 +126,16 @@ impl Server {
                     _ => return Err("Je ne comprends pas".into()),
                 };
                 self.brain().change(body.get("id").number() as u32, change, now).map_err(|error| error.to_string())?;
+                Ok(Json::Null)
+            }
+            "pretend" => {
+                let known = self.health.checks();
+                let wanted = body.get("list").list().iter().filter(|one| known.iter().any(|check| check.id == one.get("id").text())).map(|one| (one.get("id").text().to_string(), one.get("fixed").truth())).collect();
+                self.health.pretend(wanted);
+                Ok(Json::Null)
+            }
+            "hush" => {
+                self.health.hush(body.get("id").text(), body.get("quiet").truth());
                 Ok(Json::Null)
             }
             // Only the pages that the panda knows: the window cannot ask for anything else.
