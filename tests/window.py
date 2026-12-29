@@ -140,7 +140,7 @@ def a_danger_frightens_the_panda(page, panda):
 
 
 def no_page_scrolls_sideways(page, panda):
-    for width in (360, 900, 1280):
+    for width in (360, 900, 1280, 600):
         page.set_viewport_size({"width": width, "height": 740})
         for path, title in (("", re.compile("inquiète|peur|bien ici")), ("anneau/5", "Versions encore suivies"), ("cerveau", "Dans ma tête"), ("cerveau/souvenirs", "Mes souvenirs")):
             go(page, path, title)

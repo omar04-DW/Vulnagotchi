@@ -8,6 +8,8 @@ import { near } from "./words.js";
 
 const PAGES = { "": forest, anneau: oneRing, cerveau: brain };
 const [top, page, labels] = ["top", "page", "labels"].map((id) => document.getElementById(id));
+/** The picture above the words, in a window that is small or tall. The style sheet says the same. */
+const stacked = matchMedia("(max-width: 899px), (max-aspect-ratio: 5/6)");
 /** Where the column of words ends, in a wide window. */
 const WORDS = 512;
 /** What the person has chosen but not sent yet. */
@@ -60,7 +62,7 @@ function render() {
 /** Tells the world what to show. */
 function stage(name, id) {
   const { health, tasks, now } = state;
-  const narrow = innerWidth < 900;
+  const narrow = stacked.matches;
   const { forest: wood } = world;
   Object.assign(world, { shift: narrow ? 0 : Math.max(name === "anneau" ? 0.42 : 0.36, WORDS / innerWidth), shade: narrow ? 0 : name === "" ? 0.72 : 0.94, memoriesGoal: id === "souvenirs" ? 1 : 0, dirty: true });
   world.settled = 0;
@@ -89,7 +91,7 @@ function stage(name, id) {
 function float() {
   const head = world.brain;
   const inside = head && world.where > 0.86 && route().id !== "souvenirs";
-  const wanted = inside ? head.tasks.slice(0, 9).map((task) => ({ task, at: head.project(task.place) })).filter(({ at }) => at && at.far > 1.6 && at.far < 17 && at.y < 0.86 && at.y > 0.06 && at.x < 0.94 && at.x * innerWidth > (innerWidth < 900 ? 100 : 600)) : [];
+  const wanted = inside ? head.tasks.slice(0, 9).map((task) => ({ task, at: head.project(task.place) })).filter(({ at }) => at && at.far > 1.6 && at.far < 17 && at.y < 0.86 && at.y > 0.06 && at.x < 0.94 && at.x * innerWidth > (stacked.matches ? 100 : 600)) : [];
   // The closest words win: two names are never written one over the other.
   const kept = [];
   for (const one of wanted.sort((a, b) => (b.task.id === head.near) - (a.task.id === head.near) || a.at.far - b.at.far)) {

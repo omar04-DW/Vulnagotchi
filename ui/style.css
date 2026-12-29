@@ -163,8 +163,11 @@ dialog p { margin: 8px 0 20px; color: var(--soft); }
 button.danger { background: var(--coral); color: #1c0c07; }
 button.danger:hover { background: #ffa38b; }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-aspect-ratio: 5/6) {
   #top { width: 100%; padding: 16px 20px; }
+  #top::before { opacity: 0.55; }
+  #top nav a { color: var(--soft); }
+  #top nav a[aria-current] { color: var(--text); }
   #page { min-height: 100vh; margin-top: 44vh; padding: 32px 20px; background: linear-gradient(transparent, var(--page) 48px); }
   .column { width: 100%; }
   h1 { font-size: 34px; line-height: 36px; }
